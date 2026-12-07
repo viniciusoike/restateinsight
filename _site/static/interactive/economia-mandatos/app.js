@@ -44,7 +44,6 @@ const fmtDate = (d) =>
   new Date(`${d}T12:00:00`).toLocaleDateString("pt-BR", { month: "short", year: "numeric" });
 const fmtMonthLong = (d) =>
   new Date(`${d}T12:00:00`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-const phoneQuery = window.matchMedia("(max-width: 600px)");
 
 // Changes carry a sign; levels (rates in the 12-month view) do not.
 function formatValue(ind, v, view = state.view) {
@@ -132,7 +131,7 @@ function renderTimeline() {
           return `<span class="tl-seg" style="left:${pct(a)};width:${pct(end - a)};background:${termColor(t.term, p)}" title="${presidentLabel[p]}"></span>`;
         })
         .join("");
-      // On phones the labels give way to numbers, explained below the axis.
+      // Where labels collide they give way to numbers, explained below the axis.
       const evs = events
         .map((e, i) => ({ ...e, n: i + 1 }))
         .filter((e) => e.term === t.term)
@@ -158,6 +157,7 @@ function renderTimeline() {
       `<p class="tl-notes">${events.map((e, i) => `<span><b>${i + 1}</b> ${e.short}</span>`).join(" · ")}</p>`,
   );
 
+  fitTimeline();
   el.querySelectorAll(".tl-row").forEach((row) => {
     row.addEventListener("pointerenter", () => setActive(row.dataset.term));
     row.addEventListener("pointerleave", () => setActive(null));
@@ -166,6 +166,21 @@ function renderTimeline() {
     e.target.checked ? state.selected.add(e.target.value) : state.selected.delete(e.target.value);
     syncSelection();
   });
+}
+
+// Switch the timeline to numbered dots when any event label would overlap
+// another label or spill out of its track.
+function fitTimeline() {
+  const el = document.getElementById("timeline");
+  el.classList.remove("compact");
+  const boxes = [...el.querySelectorAll(".tl-event-label")].map((node) => node.getBoundingClientRect());
+  const track = el.querySelector(".tl-track").getBoundingClientRect();
+  const clash = boxes.some((a, i) =>
+    a.left < track.left || a.right > track.right ||
+    boxes.slice(i + 1).some((b) =>
+      Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+      Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)));
+  el.classList.toggle("compact", clash);
 }
 
 // Show every term (all = true) or none, then redraw.
@@ -335,12 +350,24 @@ function labelLineEnds(panel) {
   });
 }
 
-// Grid: one facet per selected term, with local headers and time ticks. On
-// phones the facets wrap two per row, so every term fits without scrolling.
+// Grid: one facet per selected term, with local headers and time ticks. The
+// layout follows the width of the panel, not the viewport, so it also holds
+// inside an iframe. When every term fits a column of at least `gridColumn`
+// pixels, the facets sit in one row; otherwise they wrap into balanced rows.
+const gridColumn = 110;
+
+function gridLayout(width, nTerms) {
+  const wideWidth = width - 40 - 32;
+  if (wideWidth / Math.max(nTerms, 1) >= gridColumn) return { wrapped: false, plotWidth: wideWidth };
+  const plotWidth = width - 40 - 16;
+  return { wrapped: true, plotWidth, maxPerRow: Math.max(2, Math.floor(plotWidth / gridColumn)) };
+}
+
 function renderGrid(el, shown) {
   const selected = termOrder.filter((t) => state.selected.has(t));
-  const phone = phoneQuery.matches;
-  const facetHeight = phone ? 104 : 150;
+  const layout = gridLayout(el.clientWidth, selected.length);
+  const wrapped = layout.wrapped;
+  const facetHeight = wrapped ? 104 : 150;
 
   shown.forEach((ind) => {
     const fig = makeFigure(el, ind, state.view === "stock" ? ind.unit_stock : ind.unit_flow);
@@ -350,28 +377,31 @@ function renderGrid(el, shown) {
         ? "Sem base em\ndez. de 1994"
         : ind.id === "divida" && term === "lula1" && state.view === "stock"
           ? "Sem base em\ndez. de 2002" : "Sem dados\nnesta visão" }));
-    // Wide screens keep a column per term, so columns line up across panels.
-    // Phones drop the empty facets and say once which terms they omit.
-    const cols = phone ? selected.filter((t) => !missing.some((m) => m.term === t)) : selected;
-    if (phone && missing.length) {
+    // A single row keeps a column per term, so columns line up across panels.
+    // Wrapped rows drop the empty facets and say once which terms they omit.
+    const cols = wrapped ? selected.filter((t) => !missing.some((m) => m.term === t)) : selected;
+    if (wrapped && missing.length) {
       const notes = d3.groups(missing, (m) => m.label.replace("\n", " "))
         .map(([label, ms]) => `${label}: ${listPt(ms.map((m) => termLabel[m.term]))}.`);
       fig.insertAdjacentHTML("beforeend", `<p class="unit">${notes.join(" ")}</p>`);
     }
-    const perRow = phone ? 2 : Math.max(cols.length, 1);
-    const nRows = Math.max(1, Math.ceil(cols.length / perRow));
+    // Rows are balanced: eight terms at up to five per row become 4 + 4.
+    const nRows = wrapped ? Math.max(1, Math.ceil(cols.length / layout.maxPerRow)) : 1;
+    const perRow = wrapped ? Math.max(1, Math.ceil(cols.length / nRows)) : Math.max(cols.length, 1);
+    // Below the minimum column width the middle tick gives way.
+    const xTicks = layout.plotWidth / perRow >= gridColumn ? [0, 24, 48] : [0, 48];
     const slot = (term) => cols.indexOf(term);
-    const fx = (d) => (phone ? slot(d.term) % perRow : d.term);
-    const fy = phone ? (d) => Math.floor(slot(d.term) / perRow) : undefined;
+    const fx = (d) => (wrapped ? slot(d.term) % perRow : d.term);
+    const fy = wrapped ? (d) => Math.floor(slot(d.term) / perRow) : undefined;
     const data = cols.flatMap((t) => (all.has(t) ? segments(all.get(t)) : []));
     const isolated = isolatedObservations(cols.flatMap(t => all.get(t) || []), state.view);
     const singleLabels = isolated.map(row => ({ term: row.term, label: `Somente\n${fmtDate(row.date)}` }));
     const values = data.map(row => row[state.view]).filter(value => value != null);
     const labelY = values.length ? d3.mean(d3.extent(values)) : 0;
     const facet = { fx, fy };
-    // On phones each facet is named inside the plot; on wider screens by the
-    // top facet axis.
-    const headers = phone
+    // Wrapped facets are named inside the plot; a single row by the top facet
+    // axis.
+    const headers = wrapped
       ? [Plot.text(cols.map((term) => ({ term })), {
           ...facet, text: (d) => termLabel[d.term], frameAnchor: "top-left",
           dy: -14, fontWeight: 700, fill: "#505358", fontSize: 10.5,
@@ -379,23 +409,23 @@ function renderGrid(el, shown) {
       : [];
     const svg = Plot.plot({
       width: fig.clientWidth,
-      height: (phone ? 20 : 24) + 24 + nRows * facetHeight,
+      height: (wrapped ? 20 : 24) + 24 + nRows * facetHeight,
       marginLeft: 40,
-      marginRight: phone ? 16 : 32,
-      marginTop: phone ? 20 : 24,
+      marginRight: wrapped ? 16 : 32,
+      marginTop: wrapped ? 20 : 24,
       marginBottom: 24,
       style: plotStyle,
-      fx: phone
+      fx: wrapped
         ? { domain: d3.range(perRow), axis: null, padding: 0.32 }
         : { domain: cols, tickFormat: (t) => termLabel[t], axis: "top", label: null, padding: 0.35 },
-      fy: phone ? { domain: d3.range(nRows), axis: null, padding: 0.3 } : undefined,
-      x: { domain: [0, 48], ticks: [0, 24, 48], tickFormat: monthLabel, label: null },
+      fy: wrapped ? { domain: d3.range(nRows), axis: null, padding: 0.3 } : undefined,
+      x: { domain: [0, 48], ticks: xTicks, tickFormat: monthLabel, label: null },
       y: { grid: true, nice: true, ticks: 3, tickFormat: fmtTick, label: null },
       marks: [
         Plot.ruleX([12, 24, 36], { stroke: gridColor, strokeOpacity: 0.6 }),
         Plot.ruleY([0], { stroke: "#898E93" }),
         ...headers,
-        Plot.text([...(phone ? [] : missing), ...singleLabels], { ...facet, x: 24, y: labelY, text: "label", fill: "#505358", fontSize: 10 }),
+        Plot.text([...(wrapped ? [] : missing), ...singleLabels], { ...facet, x: 24, y: labelY, text: "label", fill: "#505358", fontSize: 10 }),
         Plot.dot(isolated, { ...facet, x: "month", y: state.view, r: 3.5, fill: row => termColor(row.term, row.president) }),
         Plot.line(data, {
           ...facet,
@@ -684,7 +714,10 @@ document.getElementById("select-none").addEventListener("click", () => selectAll
 let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(renderPanels, 150);
+  resizeTimer = setTimeout(() => {
+    fitTimeline();
+    renderPanels();
+  }, 150);
 });
 
 // Data end: the latest month across series, naming the series that stop
@@ -716,3 +749,5 @@ document.getElementById("footer").innerHTML =
 
 renderTimeline();
 renderPanels();
+// Web fonts change label widths, so measure the timeline again once they load.
+document.fonts?.ready.then(fitTimeline);
