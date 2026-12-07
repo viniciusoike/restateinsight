@@ -289,6 +289,39 @@ check_draft_leaks <- function(site, source_dir) {
   }
 }
 
+#' Pages that request CARTO tiles without an API key. CARTO serves only a
+#' watermark to keyless raster requests, e.g. after a post that still calls
+#' addProviderTiles("CartoDB...") is re-rendered (use R/carto_tiles.R).
+check_unkeyed_carto <- function(site) {
+  pages <- list_pages(site)
+  unkeyed <- vapply(
+    as.character(pages),
+    function(p) {
+      txt <- paste(readLines(p, warn = FALSE), collapse = "\n")
+      grepl(
+        "addProviderTiles[\\\\\"]*,[\\\\\"]*args[\\\\\"]*:\\[[\\\\\"]*CartoDB",
+        txt
+      ) ||
+        has_unkeyed_tile_url(txt)
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )
+  as.character(path_rel(pages[unkeyed], site))
+}
+
+#' TRUE when any CARTO tile URL in `txt` lacks a nonempty `key` query
+#' parameter. URLs end at a quote, backslash or whitespace, so this also works
+#' on JSON escaped inside JSON (freeze files).
+has_unkeyed_tile_url <- function(txt) {
+  urls <- regmatches(
+    txt,
+    gregexpr("basemaps\\.cartocdn\\.com/[^\"'\\\\[:space:]]+", txt)
+  )[[1]]
+  tiles <- urls[grepl("\\.png", urls)]
+  any(!grepl("[?&;]key=[^&\"'\\\\[:space:]]", tiles))
+}
+
 # Report ----------------------------------------------------------------------
 
 report_rows <- function(df, header, fmt) {
@@ -316,6 +349,7 @@ check_site <- function(site = "_site", source_dir = ".") {
     build_paths = check_build_paths(refs),
     nested = data.frame(dir = check_nested_build_dirs(site)),
     drafts = check_draft_leaks(site, source_dir),
+    carto = data.frame(page = check_unkeyed_carto(site)),
     large = check_large_assets(refs)
   )
 
@@ -333,6 +367,9 @@ check_site <- function(site = "_site", source_dir = ".") {
   report_rows(results$drafts, "Draft leaks", function(r) {
     paste0(r$draft, " in ", r$where)
   })
+  report_rows(results$carto, "CARTO tiles without an API key", function(r) {
+    r$page
+  })
   if (nrow(results$large) > 0) {
     cli_alert_warning("Referenced assets over 5 MB: {nrow(results$large)}")
     for (i in seq_len(nrow(results$large))) {
@@ -343,7 +380,7 @@ check_site <- function(site = "_site", source_dir = ".") {
   }
 
   n_errors <- sum(vapply(
-    results[c("broken", "build_paths", "nested", "drafts")],
+    results[c("broken", "build_paths", "nested", "drafts", "carto")],
     nrow,
     0L
   ))
