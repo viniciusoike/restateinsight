@@ -1,0 +1,123 @@
+# Tests for R/check_site.R ----
+# Run: Rscript -e 'testthat::test_file("tests/testthat/test-check_site.R")'
+
+source(here::here("R/check_site.R"))
+
+write_file <- function(root, rel, text = "") {
+  f <- fs::path(root, rel)
+  fs::dir_create(fs::path_dir(f))
+  writeLines(text, f)
+  f
+}
+
+make_fixture <- function() {
+  root <- withr::local_tempdir(.local_envir = parent.frame())
+  site <- fs::path(root, "_site")
+  write_file(
+    site,
+    "index.html",
+    c(
+      "<html><head>",
+      "<meta property='og:image' content='https://www.restateinsight.com/static/cover.png'>",
+      "</head><body>",
+      "<a href='posts/ok/'>ok</a>",
+      "<a href='/posts/missing/'>missing</a>",
+      "<a href='https://example.com/x'>external</a>",
+      "<a href='#top'>anchor</a>",
+      "<img src='/_site/posts/ok/fig.png'>",
+      "<img srcset='static/cover.png 1x, static/gone.png 2x'>",
+      "</body></html>"
+    )
+  )
+  write_file(
+    site,
+    "posts/ok/index.html",
+    "<html><body><a href='../../index.html'>home</a></body></html>"
+  )
+  write_file(site, "static/cover.png", "png")
+  write_file(site, "_site/posts/ok/fig.png", "png")
+  write_file(
+    site,
+    "sitemap.xml",
+    "<loc>https://www.restateinsight.com/posts/draft/index.html</loc>"
+  )
+  write_file(site, "posts/draft/index.html", "")
+  write_file(site, "posts/draft/slides.pdf", "pdf")
+
+  write_file(root, "posts/ok/index.qmd", c("---", "title: ok", "---"))
+  write_file(
+    root,
+    "posts/draft/index.qmd",
+    c("---", "title: d", "draft: true", "---")
+  )
+  write_file(
+    root,
+    "posts/draft/slides.qmd",
+    c("---", "title: s", "draft: true", "---")
+  )
+  list(root = root, site = site)
+}
+
+test_that("missing internal references are reported, resolvable ones are not", {
+  fx <- make_fixture()
+  broken <- check_broken_refs(collect_refs(fx$site))
+  expect_setequal(broken$url, c("/posts/missing/", "static/gone.png"))
+})
+
+test_that("external links, anchors and site-host URLs are handled", {
+  fx <- make_fixture()
+  refs <- collect_refs(fx$site)
+  expect_false("https://example.com/x" %in% refs$url)
+  expect_false("#top" %in% refs$url)
+  expect_true("https://www.restateinsight.com/static/cover.png" %in% refs$url)
+})
+
+test_that("references into build-output folders fail even when the file exists", {
+  fx <- make_fixture()
+  bad <- check_build_paths(collect_refs(fx$site))
+  expect_equal(bad$url, "/_site/posts/ok/fig.png")
+})
+
+test_that("nested build folders are reported and their pages are not scanned", {
+  fx <- make_fixture()
+  write_file(fx$site, "_site/stale.html", "<a href='/nowhere'>x</a>")
+  expect_equal(check_nested_build_dirs(fx$site), "_site")
+  expect_false(any(grepl("stale", collect_refs(fx$site)$origin)))
+})
+
+test_that("drafts listed in indexes and draft artifacts are reported", {
+  fx <- make_fixture()
+  leaks <- check_draft_leaks(fx$site, fx$root)
+  expect_true(any(
+    leaks$draft == "posts/draft/index.qmd" & leaks$where == "sitemap.xml"
+  ))
+  expect_true(any(
+    leaks$draft == "posts/draft/slides.qmd" &
+      leaks$where == "posts/draft/slides.pdf"
+  ))
+  expect_false(any(grepl("posts/ok", leaks$draft)))
+})
+
+test_that("RSS item bodies are scanned", {
+  fx <- make_fixture()
+  write_file(
+    fx$site,
+    "blog.xml",
+    c(
+      "<rss><channel><item>",
+      "<link>https://www.restateinsight.com/posts/ok/</link>",
+      "<description>&lt;img src='/static/feed-missing.png'&gt;</description>",
+      "</item></channel></rss>"
+    )
+  )
+  broken <- check_broken_refs(collect_refs(fx$site))
+  expect_true(any(
+    broken$url == "/static/feed-missing.png" & grepl("^blog.xml", broken$origin)
+  ))
+})
+
+test_that("large referenced assets are flagged", {
+  fx <- make_fixture()
+  large <- check_large_assets(collect_refs(fx$site), limit = 1)
+  expect_true(any(grepl("cover.png$", large$file)))
+})
