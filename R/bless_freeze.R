@@ -58,6 +58,7 @@ PRESENTATION_KEYS <- c(
   "toc",
   "toc-depth",
   "toc-title",
+  "lang",
   "title-block-banner",
   "page-layout",
   "comments",
