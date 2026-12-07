@@ -26,7 +26,8 @@ library(xml2)
 # Config ----------------------------------------------------------------------
 
 SITE_HOSTS <- "^https?://(www\\.)?restateinsight\\.com"
-BUILD_DIR_PATTERN <- "^_site"
+# A path component such as _site/ or _site-draft/ below the site root
+NESTED_BUILD_PATTERN <- "(^|/)_site[^/]*/"
 BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
 LARGE_ASSET_BYTES <- 5 * 1024^2
 SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
@@ -86,8 +87,22 @@ resolve_ref <- function(url, page, site) {
 
   # Netlify serves /foo from foo, foo/index.html or foo.html
   candidates <- c(base, path(base, "index.html"), paste0(base, ".html"))
-  hit <- candidates[file_exists(candidates) & !dir_exists(candidates)]
+  hit <- candidates[file_exists_exact(candidates) & !dir_exists(candidates)]
   if (length(hit) > 0) hit[[1]] else base
+}
+
+#' Like file_exists(), but case-sensitive on case-insensitive file systems
+#' (macOS), so local runs agree with CI and Netlify.
+file_exists_exact <- function(files) {
+  files <- as.character(files)
+  vapply(
+    files,
+    function(f) {
+      file_exists(f) && basename(f) %in% dir(dirname(f), all.files = TRUE)
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )
 }
 
 # Page discovery --------------------------------------------------------------
@@ -96,7 +111,7 @@ resolve_ref <- function(url, page, site) {
 list_pages <- function(site) {
   pages <- dir_ls(site, recurse = TRUE, glob = "*.html", type = "file")
   rel <- path_rel(pages, site)
-  pages[!grepl(paste0(BUILD_DIR_PATTERN, "[^/]*/"), rel)]
+  pages[!grepl(NESTED_BUILD_PATTERN, rel)]
 }
 
 #' RSS item bodies as list(page = <file the item maps to>, doc = <html>).
@@ -156,7 +171,7 @@ collect_refs <- function(site) {
 }
 
 check_broken_refs <- function(refs) {
-  refs[!file_exists(refs$file), c("origin", "url")]
+  refs[!file_exists_exact(refs$file), c("origin", "url")]
 }
 
 check_build_paths <- function(refs) {
@@ -164,9 +179,13 @@ check_build_paths <- function(refs) {
   refs[grepl(BUILD_PATH_PATTERN, path_part), c("origin", "url")]
 }
 
+#' Top-most nested build-output folders at any depth of the site.
 check_nested_build_dirs <- function(site) {
-  dirs <- dir_ls(site, type = "directory", recurse = FALSE)
-  as.character(path_rel(dirs[grepl(BUILD_DIR_PATTERN, path_file(dirs))], site))
+  dirs <- as.character(path_rel(
+    dir_ls(site, type = "directory", recurse = TRUE),
+    site
+  ))
+  dirs[grepl("(^|/)_site[^/]*$", dirs) & !grepl(NESTED_BUILD_PATTERN, dirs)]
 }
 
 check_large_assets <- function(refs, limit = LARGE_ASSET_BYTES) {

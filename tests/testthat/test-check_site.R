@@ -127,3 +127,21 @@ test_that("drafts under _-prefixed source folders are ignored", {
   write_file(fx$root, "_drafts/old/deck.qmd", c("---", "draft: true", "---"))
   expect_false("_drafts/old/deck.qmd" %in% find_drafts(fx$root))
 })
+
+test_that("references whose case differs from the file name are broken", {
+  fx <- make_fixture()
+  write_file(
+    fx$site,
+    "posts/ok/case.html",
+    "<img src='../../static/Cover.PNG'>"
+  )
+  broken <- check_broken_refs(collect_refs(fx$site))
+  expect_true("../../static/Cover.PNG" %in% broken$url)
+})
+
+test_that("nested build folders deeper in the tree are reported and skipped", {
+  fx <- make_fixture()
+  write_file(fx$site, "posts/ok/_site/stale.html", "<a href='/nowhere'>x</a>")
+  expect_true("posts/ok/_site" %in% check_nested_build_dirs(fx$site))
+  expect_false(any(grepl("stale", collect_refs(fx$site)$origin)))
+})

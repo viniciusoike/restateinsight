@@ -14,8 +14,12 @@
 #   4. splices the approved changes into the frozen markdown and updates
 #      the hash
 #
-#   Posts that fail any check are reported and left alone. Other body edits and
-#   execution-relevant keys (execute, knitr, format, ...) need a real render.
+#   Posts that fail any check are reported and left alone. Other body edits,
+#   any edit inside a chunk that runs, and execution-relevant keys (execute,
+#   knitr, format, ...) need a real render.
+#
+#   Bless body edits before committing them: the check compares the working
+#   file against the version in the Git index or HEAD.
 #
 # USAGE
 #   Rscript R/bless_freeze.R                          # dry run, all posts
@@ -183,10 +187,13 @@ body_lines <- function(body) {
 mask_paths <- function(lines) {
   # Keep delimiters and any link title intact when comparing the lines.
   destination <- r"{(?<=\]\()[^][()<>"'\x60[:space:]\\]+(?=\)|[ \t]+["'])}"
-  literal <- r"{(?:https?://|/?(?:[.\w~-]+/)+)[\w./~ %+-]+|[\w.-]+\.[a-zA-Z0-9]+}"
+  literal <- r"{(?:https?://|/?(?:[.\w~-]+/)+)[\w./~ %+-]+}"
   quoted <- r"{("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|#[^\r\n]*)}"
   inline <- r"{(?<=\x60)/[^<>\x60\r\n\\]+(?=\x60)}"
   fence <- ""
+  # Executed chunks ({r}, {python}, ... without eval: false) are never
+  # masked: editing their code would change output the freeze still holds.
+  executed <- FALSE
 
   for (i in seq_along(lines)) {
     line <- lines[[i]]
@@ -195,11 +202,19 @@ mask_paths <- function(lines) {
       marker <- trimws(marker)
       if (!nzchar(fence)) {
         fence <- marker
+        executed <- grepl("^[ \t]*[\x60~]{3,}[ \t]*\\{[A-Za-z]", line) &&
+          !grepl("eval[ \t]*=[ \t]*(FALSE|F)\\b", line)
       } else if (
         startsWith(marker, fence) &&
           grepl("^[ \t]*[\x60~]+[ \t\r\n]*$", line)
       ) {
         fence <- ""
+      }
+      next
+    }
+    if (nzchar(fence) && executed) {
+      if (grepl("^#\\|[ \t]*eval:[ \t]*false[ \t]*$", trimws(line))) {
+        executed <- FALSE
       }
       next
     }
