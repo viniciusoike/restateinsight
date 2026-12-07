@@ -1,6 +1,5 @@
 ---
 title: "30 Day Chart Challenge"
-description: "A visual archive of my submissions to the annual #30DayChartChallenge — one chart a day for 30 days across five themes."
 page-layout: full
 title-block-banner: true
 toc: false
@@ -52,15 +51,11 @@ comments: false
 .chart-year-header .count {
   font-size: 0.9rem;
   color: rgba(0,0,0,0.55);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 .chart-category-header {
   margin: 1.75rem 0 0.75rem;
   font-size: 1.1rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: rgba(0,0,0,0.55);
 }
 .chart-gallery {
@@ -87,7 +82,8 @@ comments: false
 .chart-tile img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  object-position: top;
   display: block;
 }
 .chart-tile-meta {
@@ -102,8 +98,6 @@ comments: false
 }
 .chart-day {
   font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   opacity: 0.85;
 }
 .chart-title {
@@ -121,19 +115,25 @@ comments: false
 </style>
 
 <div class="chart-intro">
-The <a href="https://30daychartchallenge.org/" target="_blank">#30DayChartChallenge</a> is a community-driven data visualization initiative where participants create one chart a day for 30 days, following a prompt grouped into five weekly themes: <em>Comparisons</em>, <em>Distributions</em>, <em>Relationships</em>, <em>Time Series</em>, and <em>Uncertainties</em>. Source code on <a href="https://github.com/viniciusoike/30dayChartChallenge" target="_blank">GitHub</a>.
+Meus gráficos do <a href="https://30daychartchallenge.org/" target="_blank">#30DayChartChallenge</a>, um por dia em abril. <a href="https://github.com/viniciusoike/30dayChartChallenge" target="_blank">Veja o código no GitHub</a>.
 </div>
 
 <nav class="chart-year-nav" id="chart-year-nav"></nav>
 
 <div id="chart-challenge-content">
-  <p class="empty-state">Loading chart challenge archive…</p>
+  <p class="empty-state">Carregando os gráficos…</p>
 </div>
 
 <script>
 (async function () {
 
-  const THEME_ORDER = ['Comparisons', 'Distributions', 'Relationships', 'Time Series', 'Uncertainties'];
+  const THEMES = {
+    Comparisons: 'Comparações',
+    Distributions: 'Distribuições',
+    Relationships: 'Relações',
+    'Time Series': 'Séries temporais',
+    Uncertainties: 'Incertezas'
+  };
 
   function esc(str) {
     return String(str)
@@ -152,8 +152,7 @@ The <a href="https://30daychartchallenge.org/" target="_blank">#30DayChartChalle
     });
   } catch (err) {
     content.innerHTML =
-      '<div class="empty-state">Could not load the chart archive. ' +
-      'Make sure <code>static/gallery/gallery.json</code> exists and the site is served (not opened as file://).</div>';
+      '<div class="empty-state">Falha ao carregar o arquivo do desafio.</div>';
     console.error('Chart challenge fetch failed:', err);
     return;
   }
@@ -164,7 +163,7 @@ The <a href="https://30daychartchallenge.org/" target="_blank">#30DayChartChalle
     .map(c => ({ ...c, day: parseInt(c.id.match(/-(\d+)$/)[1], 10) }));
 
   if (charts.length === 0) {
-    content.innerHTML = '<div class="empty-state">No chart challenge submissions found.</div>';
+    content.innerHTML = '<div class="empty-state">Nenhum gráfico do desafio encontrado.</div>';
     return;
   }
 
@@ -177,25 +176,25 @@ The <a href="https://30daychartchallenge.org/" target="_blank">#30DayChartChalle
 
   content.innerHTML = years.map(year => {
     const yearCharts = charts.filter(c => c.year === year);
-    const status = year <= lastOpenYear ? 'Complete' : 'In progress';
+    const status = year <= lastOpenYear ? 'Concluído' : 'Em andamento';
 
-    const categories = THEME_ORDER
+    const categories = Object.keys(THEMES)
       .map(topic => ({ topic, items: yearCharts.filter(c => c.topic === topic).sort((a, b) => a.day - b.day) }))
       .filter(g => g.items.length > 0);
 
     const categoriesHtml = categories.map(({ topic, items }) => `
-  <h3 class="chart-category-header">${esc(topic)}</h3>
+  <h3 class="chart-category-header">${esc(THEMES[topic])}</h3>
   <div class="chart-gallery">
     ${items.map(c => `<a class="chart-tile" href="${c.img}" target="_blank">
       <img loading="lazy" alt="${esc(c.title)}" src="${c.thumb || c.img}" />
-      <div class="chart-tile-meta"><span class="chart-day">Day ${String(c.day).padStart(2, '0')}</span><span class="chart-title">${esc(c.title)}</span></div>
+      <div class="chart-tile-meta"><span class="chart-day">Dia ${String(c.day).padStart(2, '0')}</span><span class="chart-title">${esc(c.title)}</span></div>
     </a>`).join('\n    ')}
   </div>`).join('\n');
 
     return `<section id="y${year}">
   <div class="chart-year-header">
     <h2>${year}</h2>
-    <span class="count">${status} · ${yearCharts.length} charts</span>
+    <span class="count">${status} · ${yearCharts.length} gráficos</span>
   </div>
 ${categoriesHtml}
 </section>`;
