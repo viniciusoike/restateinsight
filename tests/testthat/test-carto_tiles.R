@@ -7,7 +7,7 @@ tile_call <- function(map) {
   calls[[length(calls)]]
 }
 
-test_that("the tile layer uses CARTO's keyed URL and keeps the attribution", {
+test_that("the tile layer uses CARTO's keyed URL and links the attribution", {
   map <- carto_tiles(leaflet::leaflet(), key = "abc123")
   call <- tile_call(map)
   expect_equal(call$method, "addTiles")
@@ -15,8 +15,16 @@ test_that("the tile layer uses CARTO's keyed URL and keeps the attribution", {
     call$args[[1]],
     "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=abc123"
   )
-  expect_match(call$args[[4]]$attribution, "OpenStreetMap")
-  expect_match(call$args[[4]]$attribution, "CARTO")
+  expect_match(
+    call$args[[4]]$attribution,
+    '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    fixed = TRUE
+  )
+  expect_match(
+    call$args[[4]]$attribution,
+    '<a href="https://carto.com/attributions">CARTO</a>',
+    fixed = TRUE
+  )
   expect_equal(call$args[[4]]$subdomains, "abcd")
 })
 

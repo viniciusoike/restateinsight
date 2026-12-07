@@ -302,16 +302,24 @@ check_unkeyed_carto <- function(site) {
         "addProviderTiles[\\\\\"]*,[\\\\\"]*args[\\\\\"]*:\\[[\\\\\"]*CartoDB",
         txt
       ) ||
-        grepl(
-          "basemaps\\.cartocdn\\.com/[^\"?]*\\.png(?!\\?key=)",
-          txt,
-          perl = TRUE
-        )
+        has_unkeyed_tile_url(txt)
     },
     logical(1),
     USE.NAMES = FALSE
   )
   as.character(path_rel(pages[unkeyed], site))
+}
+
+#' TRUE when any CARTO tile URL in `txt` lacks a nonempty `key` query
+#' parameter. URLs end at a quote, backslash or whitespace, so this also works
+#' on JSON escaped inside JSON (freeze files).
+has_unkeyed_tile_url <- function(txt) {
+  urls <- regmatches(
+    txt,
+    gregexpr("basemaps\\.cartocdn\\.com/[^\"'\\\\[:space:]]+", txt)
+  )[[1]]
+  tiles <- urls[grepl("\\.png", urls)]
+  any(!grepl("[?&;]key=[^&\"'\\\\[:space:]]", tiles))
 }
 
 # Report ----------------------------------------------------------------------

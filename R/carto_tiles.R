@@ -9,6 +9,7 @@
 #   The key lives in CARTO_API_KEY (project .Renviron, git-ignored). It ends
 #   up in the rendered HTML, because readers' browsers request the tiles, so
 #   it must stay restricted to restateinsight.com in CARTO's dashboard.
+#   CARTO's terms require linked OpenStreetMap and CARTO attribution.
 #
 # USAGE
 #   source(here::here("R/carto_tiles.R"))
@@ -38,7 +39,10 @@ carto_tiles <- function(
   leaflet::addTiles(
     map,
     urlTemplate = url,
-    attribution = "&copy; OpenStreetMap contributors &copy; CARTO",
+    attribution = paste(
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      'contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    ),
     options = leaflet::tileOptions(subdomains = "abcd", maxZoom = 20),
     ...
   )
