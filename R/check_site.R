@@ -183,7 +183,7 @@ check_large_assets <- function(refs, limit = LARGE_ASSET_BYTES) {
 find_drafts <- function(source_dir) {
   qmds <- dir_ls(source_dir, recurse = TRUE, glob = "*.qmd", type = "file")
   rel <- path_rel(qmds, source_dir)
-  qmds <- qmds[!grepl("(^|/)(_site[^/]*|_freeze|\\.quarto|renv)/", rel)]
+  qmds <- qmds[!grepl("(^|/)(_[^/]*|\\.quarto|renv)/", rel)]
   is_draft <- vapply(
     qmds,
     function(f) {

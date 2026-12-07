@@ -121,3 +121,9 @@ test_that("large referenced assets are flagged", {
   large <- check_large_assets(collect_refs(fx$site), limit = 1)
   expect_true(any(grepl("cover.png$", large$file)))
 })
+
+test_that("drafts under _-prefixed source folders are ignored", {
+  fx <- make_fixture()
+  write_file(fx$root, "_drafts/old/deck.qmd", c("---", "draft: true", "---"))
+  expect_false("_drafts/old/deck.qmd" %in% find_drafts(fx$root))
+})
