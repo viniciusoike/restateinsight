@@ -1,19 +1,20 @@
 # Freeze Blessing Script ----
 #
 # PURPOSE
-#   Applies front-matter edits to a post's _freeze/ entry without executing
-#   the post. With `freeze: true`, a project render replays the frozen
+#   Applies presentation and URL/path edits to a post's _freeze/ entry
+#   without executing it. A project render replays the frozen
 #   markdown, which carries its own copy of the YAML front matter; edits to
 #   title, image, categories, and similar keys never reach _site/ otherwise.
 #
 #   For each post whose source md5 differs from its freeze hash, the script:
 #   1. finds the source version the freeze was built from in git history
-#   2. confirms the document body is unchanged since then
+#   2. checks that body edits only replace targets or literal paths, using
+#      a matching Git index or HEAD version and exact frozen source lines
 #   3. confirms only presentation keys changed (see PRESENTATION_KEYS)
-#   4. splices the new front matter into the frozen markdown and updates
+#   4. splices the approved changes into the frozen markdown and updates
 #      the hash
 #
-#   Posts that fail any check are reported and left alone. Body edits and
+#   Posts that fail any check are reported and left alone. Other body edits and
 #   execution-relevant keys (execute, knitr, format, ...) need a real render.
 #
 # USAGE
@@ -111,31 +112,34 @@ json_escape <- function(text) {
 
 # Finds the source text whose md5 matches the freeze hash: the staged
 # version first, then every committed version, following renames.
-find_frozen_source <- function(source, hash) {
+find_frozen_source <- function(source, hash, working_hash = NULL) {
   tmp <- file_temp()
   on.exit(if (file_exists(tmp)) file_delete(tmp))
 
-  log <- suppressWarnings(system2(
-    "git",
-    c(
-      "log",
-      "--follow",
-      shQuote("--format=commit %H"),
-      "--name-only",
-      "--",
-      shQuote(source)
-    ),
-    stdout = TRUE,
-    stderr = FALSE
-  ))
-  log <- log[nzchar(log)]
-  is_commit <- startsWith(log, "commit ")
-  # Merge commits list no files; keep only commits followed by a path.
-  has_path <- is_commit & c(!is_commit[-1], FALSE)
-  shas <- sub("^commit ", "", log[has_path])
-  paths <- log[which(has_path) + 1]
-
-  revisions <- c(paste0(":", source), paste0(shas, ":", paths))
+  revisions <- paste0(c(":", "HEAD:"), source)
+  if (is.null(working_hash)) {
+    log <- suppressWarnings(system2(
+      "git",
+      c(
+        "log",
+        "--follow",
+        shQuote("--format=commit %H"),
+        "--name-only",
+        "--",
+        shQuote(source)
+      ),
+      stdout = TRUE,
+      stderr = FALSE
+    ))
+    log <- log[nzchar(log)]
+    is_commit <- startsWith(log, "commit ")
+    # Merge commits list no files; keep only commits followed by a path.
+    has_path <- which(is_commit & c(!is_commit[-1], FALSE))
+    revisions <- c(
+      revisions,
+      paste0(sub("^commit ", "", log[has_path]), ":", log[has_path + 1])
+    )
+  }
   for (revision in revisions) {
     status <- system2(
       "git",
@@ -143,8 +147,20 @@ find_frozen_source <- function(source, hash) {
       stdout = tmp,
       stderr = FALSE
     )
-    if (status == 0 && unname(tools::md5sum(tmp)) == hash) {
+    if (status != 0) {
+      next
+    }
+    revision_hash <- unname(tools::md5sum(tmp))
+    if (revision_hash == hash) {
       return(read_text(tmp))
+    }
+    # A staged version distinct from the working edit is the baseline.
+    if (
+      !is.null(working_hash) &&
+        startsWith(revision, ":") &&
+        revision_hash != working_hash
+    ) {
+      break
     }
   }
 
@@ -158,6 +174,90 @@ changed_keys <- function(old, new) {
   ]
 
   return(changed)
+}
+
+body_lines <- function(body) {
+  return(strsplit(body, "(?<=\n)", perl = TRUE)[[1]])
+}
+
+mask_paths <- function(lines) {
+  # Keep delimiters and any link title intact when comparing the lines.
+  destination <- r"{(?<=\]\()[^][()<>"'\x60[:space:]\\]+(?=\)|[ \t]+["'])}"
+  literal <- r"{(?:https?://|/?(?:[.\w~-]+/)+)[\w./~ %+-]+|[\w.-]+\.[a-zA-Z0-9]+}"
+  quoted <- r"{("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|#[^\r\n]*)}"
+  inline <- r"{(?<=\x60)/[^<>\x60\r\n\\]+(?=\x60)}"
+  fence <- ""
+
+  for (i in seq_along(lines)) {
+    line <- lines[[i]]
+    marker <- regmatches(line, regexpr("^[ \t]*(\x60{3,}|~{3,})", line))
+    if (length(marker) > 0) {
+      marker <- trimws(marker)
+      if (!nzchar(fence)) {
+        fence <- marker
+      } else if (
+        startsWith(marker, fence) &&
+          grepl("^[ \t]*[\x60~]+[ \t\r\n]*$", line)
+      ) {
+        fence <- ""
+      }
+      next
+    }
+    if (nzchar(fence)) {
+      matches <- gregexpr(quoted, line, perl = TRUE)
+      strings <- regmatches(line, matches)[[1]]
+      paths <- grepl(
+        paste0("^[\"'](?:", literal, ")[\"']$"),
+        strings,
+        perl = TRUE
+      )
+      strings[paths] <- paste0(
+        substr(strings[paths], 1, 1),
+        "\001",
+        substr(
+          strings[paths],
+          nchar(strings[paths]),
+          nchar(strings[paths])
+        )
+      )
+      regmatches(line, matches) <- list(strings)
+      lines[[i]] <- line
+    } else {
+      lines[[i]] <- gsub(
+        paste(destination, inline, sep = "|"),
+        "\001",
+        line,
+        perl = TRUE
+      )
+    }
+  }
+  return(lines)
+}
+
+splice_body <- function(old, new, frozen) {
+  old_lines <- body_lines(old)
+  new_lines <- body_lines(new)
+  if (!identical(mask_paths(old_lines), mask_paths(new_lines))) {
+    return(list(
+      status = "body-changed",
+      detail = "edits extend beyond URL or path replacements"
+    ))
+  }
+
+  frozen_lines <- body_lines(frozen)
+  patched <- frozen_lines
+  for (line in unique(old_lines[old_lines != new_lines])) {
+    source_hits <- which(old_lines == line)
+    frozen_hits <- which(frozen_lines == line)
+    if (length(source_hits) != 1 || length(frozen_hits) != 1) {
+      return(list(
+        status = "mismatch",
+        detail = "changed line is missing or ambiguous in the freeze"
+      ))
+    }
+    patched[frozen_hits] <- new_lines[source_hits]
+  }
+  return(list(status = "blessable", body = paste0(patched, collapse = "")))
 }
 
 # Returns list(status, detail, json) for one freeze entry. `json` holds the
@@ -176,7 +276,11 @@ check_post <- function(source, freeze_json) {
     return(outcome("current"))
   }
 
-  old_source <- find_frozen_source(source, frozen$hash)
+  old_source <- find_frozen_source(source, frozen$hash, working_hash = new_hash)
+  current_base <- !is.null(old_source)
+  if (!current_base) {
+    old_source <- find_frozen_source(source, frozen$hash)
+  }
   if (is.null(old_source)) {
     return(outcome("no-base", "no git version matches the freeze hash"))
   }
@@ -186,9 +290,6 @@ check_post <- function(source, freeze_json) {
   frozen_split <- split_front_matter(frozen$result$markdown)
   if (is.null(old_split) || is.null(new_split) || is.null(frozen_split)) {
     return(outcome("no-front-matter"))
-  }
-  if (!identical(old_split$body, new_split$body)) {
-    return(outcome("body-changed", "needs a real render"))
   }
   if (!identical(frozen_split$block, old_split$block)) {
     return(outcome("mismatch", "frozen front matter differs from its source"))
@@ -211,11 +312,27 @@ check_post <- function(source, freeze_json) {
     return(outcome("execution-keys", paste(blocked, collapse = ", ")))
   }
 
+  body_changed <- !identical(old_split$body, new_split$body)
+  frozen_body <- frozen_split$body
+  if (body_changed) {
+    if (!current_base) {
+      return(outcome(
+        "mismatch",
+        "freeze predates the source in the index and HEAD"
+      ))
+    }
+    patch <- splice_body(old_split$body, new_split$body, frozen_body)
+    if (patch$status != "blessable") {
+      return(outcome(patch$status, patch$detail))
+    }
+    frozen_body <- patch$body
+  }
+
   new_json <- splice_json(
     json_text,
     frozen,
-    old_split$block,
-    new_split$block,
+    if (body_changed) frozen$result$markdown else old_split$block,
+    if (body_changed) paste0(new_split$block, frozen_body) else new_split$block,
     new_hash
   )
   if (is.null(new_json)) {
@@ -225,6 +342,9 @@ check_post <- function(source, freeze_json) {
     ))
   }
 
+  if (body_changed) {
+    keys <- c(keys, "body URL/path replacements")
+  }
   detail <- if (length(keys) == 0) {
     "formatting only"
   } else {
@@ -236,7 +356,13 @@ check_post <- function(source, freeze_json) {
 
 # Edits the raw JSON text so every other byte of the file is preserved, then
 # parses the result back and checks it against the intended content.
-splice_json <- function(json_text, frozen, old_block, new_block, new_hash) {
+splice_json <- function(
+  json_text,
+  frozen,
+  old_markdown,
+  new_markdown,
+  new_hash
+) {
   replace_once <- function(text, from, to) {
     parts <- strsplit(text, from, fixed = TRUE)[[1]]
     if (length(parts) != 2) {
@@ -246,10 +372,17 @@ splice_json <- function(json_text, frozen, old_block, new_block, new_hash) {
     return(paste0(parts[1], to, parts[2]))
   }
 
+  old_encoded <- json_escape(old_markdown)
+  new_encoded <- json_escape(new_markdown)
+  # Quarto can leave the slashes in closing HTML tags unescaped.
+  if (!grepl(paste0(MARKDOWN_MARKER, old_encoded), json_text, fixed = TRUE)) {
+    old_encoded <- gsub("<\\/", "</", old_encoded, fixed = TRUE)
+    new_encoded <- gsub("<\\/", "</", new_encoded, fixed = TRUE)
+  }
   out <- replace_once(
     json_text,
-    paste0(MARKDOWN_MARKER, json_escape(old_block)),
-    paste0(MARKDOWN_MARKER, json_escape(new_block))
+    paste0(MARKDOWN_MARKER, old_encoded),
+    paste0(MARKDOWN_MARKER, new_encoded)
   )
   if (is.null(out)) {
     return(NULL)
@@ -266,10 +399,10 @@ splice_json <- function(json_text, frozen, old_block, new_block, new_hash) {
   expected <- frozen
   expected$hash <- new_hash
   expected$result$markdown <- paste0(
-    new_block,
+    new_markdown,
     substring(
       frozen$result$markdown,
-      nchar(old_block) + 1,
+      nchar(old_markdown) + 1,
       nchar(frozen$result$markdown)
     )
   )
