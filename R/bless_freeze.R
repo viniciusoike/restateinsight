@@ -203,7 +203,11 @@ mask_paths <- function(lines) {
       if (!nzchar(fence)) {
         fence <- marker
         executed <- grepl("^[ \t]*[\x60~]{3,}[ \t]*\\{[A-Za-z]", line) &&
-          !grepl("eval[ \t]*=[ \t]*(FALSE|F)\\b", line)
+          # Strip quoted strings (labels, captions) before reading options
+          !grepl(
+            "\\beval[ \t]*=[ \t]*(FALSE|F)\\b",
+            gsub("\"[^\"]*\"|'[^']*'", "", line)
+          )
       } else if (
         startsWith(marker, fence) &&
           grepl("^[ \t]*[\x60~]+[ \t\r\n]*$", line)

@@ -260,3 +260,43 @@ test_that("dotted identifiers in code are not treated as paths", {
   expect_match(paste(bless_fixture("--apply"), collapse = " "), "body-changed")
   expect_identical(readLines(fixture_freeze), before)
 })
+
+test_that("eval = FALSE inside a quoted chunk label does not disable execution", {
+  make_freeze_fixture()
+  executed <- sub(
+    "```{r}",
+    '```{r, "eval = FALSE"}',
+    fixture_body,
+    fixed = TRUE
+  )
+  executed <- sub("#| eval: false", "#| echo: true", executed, fixed = TRUE)
+  writeLines(c(fixture_yaml, executed), fixture_source)
+  freeze <- jsonlite::read_json(fixture_freeze)
+  freeze$hash <- unname(tools::md5sum(fixture_source))
+  jsonlite::write_json(freeze, fixture_freeze, auto_unbox = TRUE, pretty = TRUE)
+  system2("git", c("add", fixture_source))
+  system2(
+    "git",
+    c(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.org",
+      "commit",
+      "--quiet",
+      "-m",
+      "Quoted label"
+    )
+  )
+  before <- readLines(fixture_freeze)
+
+  writeLines(
+    c(
+      fixture_yaml,
+      sub("/old/data.csv", "/new/data.csv", executed, fixed = TRUE)
+    ),
+    fixture_source
+  )
+  expect_match(paste(bless_fixture("--apply"), collapse = " "), "body-changed")
+  expect_identical(readLines(fixture_freeze), before)
+})
