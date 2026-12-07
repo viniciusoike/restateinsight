@@ -1,0 +1,365 @@
+# Site Health Check ----
+#
+# PURPOSE
+#   Scans a rendered site (default `_site/`) for defects users would see:
+#   - internal links and asset references that resolve to no file;
+#   - references to build-output paths (`/_site/`, `/_site-draft/`);
+#   - nested build-output folders inside the site;
+#   - draft posts listed in sitemap.xml, search.json, listings.json or the
+#     RSS feed, and non-HTML artifacts (PDF, PNG, ...) published next to a
+#     draft;
+#   - referenced assets above 5 MB (warning only).
+#
+#   HTML pages and the RSS feed (blog.xml) item bodies are both scanned.
+#   External links are not checked.
+#
+# USAGE
+#   Rscript R/check_site.R                 # checks _site/
+#   Rscript R/check_site.R path/to/site    # checks another output dir
+#
+#   Run from the project root. Exits with status 1 when any error is found.
+
+library(cli)
+library(fs)
+library(xml2)
+
+# Config ----------------------------------------------------------------------
+
+SITE_HOSTS <- "^https?://(www\\.)?restateinsight\\.com"
+# A path component such as _site/ or _site-draft/ below the site root
+NESTED_BUILD_PATTERN <- "(^|/)_site[^/]*/"
+BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
+LARGE_ASSET_BYTES <- 5 * 1024^2
+SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
+
+REF_XPATHS <- c(
+  href = "//a[@href] | //link[@href] | //area[@href]",
+  src = "//img[@src] | //script[@src] | //iframe[@src] | //source[@src] | //video[@src] | //audio[@src] | //embed[@src]",
+  srcset = "//img[@srcset] | //source[@srcset]",
+  content = "//meta[@property='og:image' or @name='twitter:image'][@content]"
+)
+
+# Reference extraction --------------------------------------------------------
+
+#' All link and asset URLs in a parsed HTML document, one per element.
+extract_refs <- function(doc) {
+  # An empty file parses to a document without a root node
+  if (!inherits(doc, "xml_node")) {
+    return(character())
+  }
+  refs <- lapply(names(REF_XPATHS), function(attr) {
+    nodes <- xml_find_all(doc, REF_XPATHS[[attr]])
+    values <- xml_attr(nodes, attr)
+    if (attr == "srcset") {
+      values <- unlist(lapply(strsplit(values, ","), function(x) {
+        sub("\\s+\\S+$", "", trimws(x))
+      }))
+    }
+    values
+  })
+  urls <- trimws(unlist(refs))
+  urls[!is.na(urls) & nzchar(urls)]
+}
+
+#' TRUE for URLs that point inside this site.
+is_internal <- function(url) {
+  is_site_host <- grepl(SITE_HOSTS, url)
+  has_scheme <- grepl("^[a-zA-Z][a-zA-Z0-9+.-]*:", url)
+  !grepl(SKIP_SCHEMES, url) & (is_site_host | !has_scheme)
+}
+
+#' Map an internal URL found on `page` to a file path inside `site`.
+#' Returns the first existing candidate, or the primary candidate if none
+#' exists (so the caller can report it).
+resolve_ref <- function(url, page, site) {
+  path <- sub("[?#].*$", "", sub(SITE_HOSTS, "", url))
+  path <- utils::URLdecode(path)
+  if (!nzchar(path)) {
+    return(page)
+  }
+
+  base <- if (startsWith(path, "/")) {
+    path(site, sub("^/+", "", path))
+  } else {
+    path(path_dir(page), path)
+  }
+  base <- path_norm(base)
+
+  # Netlify serves /foo from foo, foo/index.html or foo.html
+  candidates <- c(base, path(base, "index.html"), paste0(base, ".html"))
+  hit <- candidates[file_exists_exact(candidates) & !dir_exists(candidates)]
+  if (length(hit) > 0) hit[[1]] else base
+}
+
+#' Like file_exists(), but case-sensitive on case-insensitive file systems
+#' (macOS), so local runs agree with CI and Netlify.
+file_exists_exact <- function(files) {
+  files <- as.character(files)
+  vapply(
+    files,
+    function(f) {
+      file_exists(f) && basename(f) %in% dir(dirname(f), all.files = TRUE)
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )
+}
+
+# Page discovery --------------------------------------------------------------
+
+#' HTML pages in the site, skipping nested build-output folders.
+list_pages <- function(site) {
+  pages <- dir_ls(site, recurse = TRUE, glob = "*.html", type = "file")
+  rel <- path_rel(pages, site)
+  pages[!grepl(NESTED_BUILD_PATTERN, rel)]
+}
+
+#' RSS item bodies as list(page = <file the item maps to>, doc = <html>).
+read_feed_items <- function(site) {
+  feed <- path(site, "blog.xml")
+  if (!file_exists(feed)) {
+    return(list())
+  }
+  items <- xml_find_all(read_xml(feed), "//item")
+  lapply(items, function(item) {
+    link <- xml_text(xml_find_first(item, "link"))
+    body <- xml_text(xml_find_first(item, "description"))
+    page <- resolve_ref(link, path(site, "index.html"), site)
+    list(page = page, doc = read_html(paste0("<div>", body, "</div>")))
+  })
+}
+
+# Checks ----------------------------------------------------------------------
+
+#' Data frame of every internal reference with its resolved file.
+collect_refs <- function(site) {
+  sources <- c(
+    lapply(as.character(list_pages(site)), function(p) {
+      list(page = p, doc = read_html(p))
+    }),
+    read_feed_items(site)
+  )
+  feed_pages <- length(sources) - length(list_pages(site))
+
+  rows <- lapply(seq_along(sources), function(i) {
+    src <- sources[[i]]
+    urls <- extract_refs(src$doc)
+    urls <- unique(urls[is_internal(urls)])
+    if (length(urls) == 0) {
+      return(NULL)
+    }
+    origin <- as.character(path_rel(src$page, site))
+    if (i > length(sources) - feed_pages) {
+      origin <- paste0("blog.xml -> ", origin)
+    }
+    data.frame(
+      origin = origin,
+      url = urls,
+      file = vapply(urls, resolve_ref, "", page = src$page, site = site),
+      row.names = NULL
+    )
+  })
+  refs <- do.call(rbind, rows)
+  if (is.null(refs)) {
+    refs <- data.frame(
+      origin = character(),
+      url = character(),
+      file = character()
+    )
+  }
+  refs
+}
+
+check_broken_refs <- function(refs) {
+  refs[!file_exists_exact(refs$file), c("origin", "url")]
+}
+
+check_build_paths <- function(refs) {
+  path_part <- sub("[?#].*$", "", sub(SITE_HOSTS, "", refs$url))
+  refs[grepl(BUILD_PATH_PATTERN, path_part), c("origin", "url")]
+}
+
+#' Top-most nested build-output folders at any depth of the site.
+check_nested_build_dirs <- function(site) {
+  dirs <- as.character(path_rel(
+    dir_ls(site, type = "directory", recurse = TRUE),
+    site
+  ))
+  dirs[grepl("(^|/)_site[^/]*$", dirs) & !grepl(NESTED_BUILD_PATTERN, dirs)]
+}
+
+check_large_assets <- function(refs, limit = LARGE_ASSET_BYTES) {
+  files <- unique(refs$file[file_exists(refs$file)])
+  sizes <- file_size(files)
+  big <- files[sizes > limit]
+  data.frame(
+    file = as.character(big),
+    mb = round(as.numeric(sizes[sizes > limit]) / 1024^2, 1)
+  )
+}
+
+#' Source files whose front matter has `draft: true`.
+find_drafts <- function(source_dir) {
+  qmds <- dir_ls(source_dir, recurse = TRUE, glob = "*.qmd", type = "file")
+  rel <- path_rel(qmds, source_dir)
+  qmds <- qmds[!grepl("(^|/)(_[^/]*|\\.quarto|renv)/", rel)]
+  is_draft <- vapply(
+    qmds,
+    function(f) {
+      lines <- readLines(f, warn = FALSE, encoding = "UTF-8")
+      ends <- which(lines == "---")
+      if (length(ends) < 2 || ends[[1]] != 1) {
+        return(FALSE)
+      }
+      meta <- tryCatch(
+        yaml::yaml.load(paste(lines[2:(ends[[2]] - 1)], collapse = "\n")),
+        error = function(e) NULL
+      )
+      isTRUE(meta$draft)
+    },
+    logical(1)
+  )
+  as.character(path_rel(qmds[is_draft], source_dir))
+}
+
+#' Supporting folders (`<stem>_files/`) that the site holds for draft posts.
+#' Quarto copies a draft's frozen figures into the output even though the
+#' page itself renders as an empty stub.
+draft_output_dirs <- function(site, source_dir = ".") {
+  dirs <- paste0(path_ext_remove(find_drafts(source_dir)), "_files")
+  dirs[dir_exists(path(site, dirs))]
+}
+
+#' Draft pages listed in site indexes, non-HTML files published under a
+#' draft's output stem (e.g. a PDF rendered from a draft .qmd), and a
+#' draft's supporting folder.
+check_draft_leaks <- function(site, source_dir) {
+  drafts <- find_drafts(source_dir)
+  if (length(drafts) == 0) {
+    return(data.frame(draft = character(), where = character()))
+  }
+  index_files <- path(
+    site,
+    c("sitemap.xml", "search.json", "listings.json", "blog.xml")
+  )
+  index_files <- index_files[file_exists(index_files)]
+  index_text <- vapply(
+    index_files,
+    function(f) {
+      paste(readLines(f, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+    },
+    ""
+  )
+
+  leaks <- lapply(drafts, function(d) {
+    stem <- path_ext_remove(d)
+    html <- paste0(stem, ".html")
+    # A post's index.qmd is listed by its folder URL as well
+    needles <- c(
+      html,
+      if (path_file(stem) == "index") paste0(path_dir(stem), "/")
+    )
+    in_index <- vapply(
+      index_text,
+      function(txt) {
+        any(vapply(needles, grepl, logical(1), x = txt, fixed = TRUE))
+      },
+      logical(1)
+    )
+
+    artifacts <- dir_ls(path(site, path_dir(d)), type = "file", fail = FALSE)
+    artifacts <- artifacts[
+      path_ext_remove(path_file(artifacts)) == path_file(stem) &
+        path_ext(artifacts) != "html"
+    ]
+
+    support <- paste0(stem, "_files")
+    where <- c(
+      as.character(path_file(index_files[in_index])),
+      as.character(path_rel(artifacts, site)),
+      if (dir_exists(path(site, support))) support
+    )
+    if (length(where) == 0) NULL else data.frame(draft = d, where = where)
+  })
+  out <- do.call(rbind, leaks)
+  if (is.null(out)) {
+    data.frame(draft = character(), where = character())
+  } else {
+    out
+  }
+}
+
+# Report ----------------------------------------------------------------------
+
+report_rows <- function(df, header, fmt) {
+  if (nrow(df) == 0) {
+    cli_alert_success("{header}: none")
+    return(invisible())
+  }
+  cli_alert_danger("{header}: {nrow(df)}")
+  shown <- utils::head(df, 50)
+  for (i in seq_len(nrow(shown))) {
+    cli_bullets(c(" " = fmt(shown[i, , drop = FALSE])))
+  }
+  if (nrow(df) > 50) cli_bullets(c(" " = "... and {nrow(df) - 50} more"))
+}
+
+check_site <- function(site = "_site", source_dir = ".") {
+  if (!dir_exists(site)) {
+    cli_abort("Site directory {.path {site}} does not exist.")
+  }
+  cli_h1("Checking {.path {site}}")
+
+  refs <- collect_refs(site)
+  results <- list(
+    broken = check_broken_refs(refs),
+    build_paths = check_build_paths(refs),
+    nested = data.frame(dir = check_nested_build_dirs(site)),
+    drafts = check_draft_leaks(site, source_dir),
+    large = check_large_assets(refs)
+  )
+
+  report_rows(results$broken, "Broken internal references", function(r) {
+    paste0(r$origin, " -> ", r$url)
+  })
+  report_rows(
+    results$build_paths,
+    "References to build-output paths",
+    function(r) {
+      paste0(r$origin, " -> ", r$url)
+    }
+  )
+  report_rows(results$nested, "Nested build-output folders", function(r) r$dir)
+  report_rows(results$drafts, "Draft leaks", function(r) {
+    paste0(r$draft, " in ", r$where)
+  })
+  if (nrow(results$large) > 0) {
+    cli_alert_warning("Referenced assets over 5 MB: {nrow(results$large)}")
+    for (i in seq_len(nrow(results$large))) {
+      cli_bullets(c(
+        " " = "{results$large$mb[i]} MB {path_rel(results$large$file[i], site)}"
+      ))
+    }
+  }
+
+  n_errors <- sum(vapply(
+    results[c("broken", "build_paths", "nested", "drafts")],
+    nrow,
+    0L
+  ))
+  results$n_errors <- n_errors
+  invisible(results)
+}
+
+# Main ------------------------------------------------------------------------
+
+if (sys.nframe() == 0) {
+  args <- commandArgs(trailingOnly = TRUE)
+  site <- if (length(args) > 0) args[[1]] else "_site"
+  res <- check_site(site)
+  if (res$n_errors > 0) {
+    cli_alert_danger("{res$n_errors} problem{?s} found.")
+    quit(status = 1)
+  }
+  cli_alert_success("Site check passed.")
+}
