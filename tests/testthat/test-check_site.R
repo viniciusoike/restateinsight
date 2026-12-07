@@ -145,3 +145,17 @@ test_that("nested build folders deeper in the tree are reported and skipped", {
   expect_true("posts/ok/_site" %in% check_nested_build_dirs(fx$site))
   expect_false(any(grepl("stale", collect_refs(fx$site)$origin)))
 })
+
+test_that("figure folders published for a draft are reported", {
+  fx <- make_fixture()
+  write_file(fx$site, "posts/draft/index_files/figure-html/fig-1.png", "png")
+  leaks <- check_draft_leaks(fx$site, fx$root)
+  expect_true(any(
+    leaks$draft == "posts/draft/index.qmd" &
+      leaks$where == "posts/draft/index_files"
+  ))
+  expect_equal(
+    draft_output_dirs(fx$site, fx$root),
+    "posts/draft/index_files"
+  )
+})

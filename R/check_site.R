@@ -222,8 +222,17 @@ find_drafts <- function(source_dir) {
   as.character(path_rel(qmds[is_draft], source_dir))
 }
 
-#' Draft pages listed in site indexes, and non-HTML files published under a
-#' draft's output stem (e.g. a PDF rendered from a draft .qmd).
+#' Supporting folders (`<stem>_files/`) that the site holds for draft posts.
+#' Quarto copies a draft's frozen figures into the output even though the
+#' page itself renders as an empty stub.
+draft_output_dirs <- function(site, source_dir = ".") {
+  dirs <- paste0(path_ext_remove(find_drafts(source_dir)), "_files")
+  dirs[dir_exists(path(site, dirs))]
+}
+
+#' Draft pages listed in site indexes, non-HTML files published under a
+#' draft's output stem (e.g. a PDF rendered from a draft .qmd), and a
+#' draft's supporting folder.
 check_draft_leaks <- function(site, source_dir) {
   drafts <- find_drafts(source_dir)
   if (length(drafts) == 0) {
@@ -264,9 +273,11 @@ check_draft_leaks <- function(site, source_dir) {
         path_ext(artifacts) != "html"
     ]
 
+    support <- paste0(stem, "_files")
     where <- c(
       as.character(path_file(index_files[in_index])),
-      as.character(path_rel(artifacts, site))
+      as.character(path_rel(artifacts, site)),
+      if (dir_exists(path(site, support))) support
     )
     if (length(where) == 0) NULL else data.frame(draft = d, where = where)
   })
