@@ -1,0 +1,78 @@
+---
+title: "A economia brasileira em oito mandatos presidenciais"
+date: "2026-12-06"
+categories: ["data-visualization", "interactive", "d3", "brasil", "economia"]
+description: "Uma página interativa compara PIB, desemprego, renda, inflação, juros, dívida e outros indicadores nos oito mandatos presidenciais desde 1995, todos alinhados pelo mês do mandato."
+image: "/static/images/standalone/economia-mandatos.png"
+page-layout: full
+format:
+  html:
+    toc: false
+---
+
+Como a economia do mandato atual se compara à dos anteriores no mesmo ponto? A página abaixo acompanha dez indicadores ao longo dos oito mandatos presidenciais desde 1995. Entram PIB, desemprego, renda do trabalho, inflação, juro real, dívida bruta, transações correntes, câmbio, Ibovespa e o valor de garantia dos imóveis, todos em termos reais. A página complementa uma [série sobre economia e eleição](https://ekio.io/insights/posts/2026-10-economia-eleicao/) publicada na EKIO.
+
+Cada mandato roda no mesmo relógio. O mês 0 é o dezembro anterior à posse e serve de ponto de partida, e o mês 48 é o último dezembro do mandato. Assim, outubro de 2026 é o mês 46 do mandato atual e ocupa a mesma posição que outubro de 2010 no segundo mandato de Lula. O mandato de 2015 a 2018 é uma linha só, que muda de cor quando Michel Temer assume, em maio de 2016.
+
+A página tem três formatos. "Sobreposto" coloca todos os mandatos no mesmo gráfico, e "Grade" dá a cada um sua coluna, com a mesma escala. Nos dois, "Acumulado no mandato" mostra a variação desde o mês 0, e "Em 12 meses" mostra o ritmo do momento. "Calendário" traz os mesmos indicadores nas datas reais, com uma faixa de cor para cada presidente. [Abra a página em tela cheia](/static/interactive/economia-mandatos/) para ter mais espaço.
+
+```{=html}
+<iframe id="economia-mandatos" class="interactive-embed"
+        src="/static/interactive/economia-mandatos/"
+        title="Página interativa que compara indicadores econômicos entre os mandatos presidenciais desde 1995"
+        loading="lazy" scrolling="no"></iframe>
+
+<style>
+.interactive-embed {
+  display: block;
+  width: 100%;
+  height: 900px;
+  border: 0;
+}
+/* On phones the page gets the full screen width; it has its own margins. */
+@media (max-width: 600px) {
+  .interactive-embed {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+  }
+}
+</style>
+
+<script>
+// The embedded page is served from this site, so the parent can read its
+// height directly and grow the iframe to fit, avoiding a nested scrollbar.
+(function () {
+  const frame = document.getElementById('economia-mandatos');
+  frame.addEventListener('load', () => {
+    const win = frame.contentWindow;
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    const fit = () => {
+      frame.style.height = doc.body.scrollHeight + 'px';
+    };
+    fit();
+    new win.ResizeObserver(fit).observe(doc.body);
+  });
+})();
+</script>
+```
+
+## Algumas leituras
+
+Os números abaixo comparam o mês 46 de cada mandato, que no atual corresponde a outubro de 2026. O PIB é trimestral, e a comparação usa o terceiro trimestre.
+
+**Inflação.** O IPCA acumulou 19,0% entre janeiro de 2023 e outubro de 2026. É o menor acumulado em 46 meses entre os oito mandatos, perto dos 20,4% do segundo mandato de Lula. No primeiro mandato de FHC, ainda na saída da hiperinflação, o acumulado chegou a 43,2%.
+
+**Mercado de trabalho.** A renda real do trabalho subiu 14,4% desde dezembro de 2022, na série com ajuste sazonal. Como a PNAD Contínua começa em 2012, a comparação vale para três mandatos. No mesmo mês, a renda estava 0,6% abaixo do ponto de partida no período Dilma/Temer e 2,2% abaixo no governo Bolsonaro. O desemprego ficou em 5,1% no trimestre encerrado em outubro, igual ao menor valor da série. A queda desde dezembro de 2022, de 3,0 pontos percentuais, é próxima à do governo Bolsonaro no mesmo mês (3,6 pontos), que partiu de uma taxa mais alta.
+
+**PIB.** Até o terceiro trimestre de 2026, o PIB cresceu 9,8% em relação ao fim de 2022. O resultado fica perto do segundo mandato de FHC (10,6%) e abaixo dos dois primeiros mandatos de Lula (13,9% e 18,0%). O primeiro mandato de Dilma (7,2%) e o governo Bolsonaro (6,2%) cresceram menos, e no período Dilma/Temer o PIB encolheu 3,3%.
+
+**Dívida pública.** A dívida bruta do governo geral passou de 71,7% para 83,7% do PIB, uma alta de 12,0 pontos percentuais. Entre os mandatos com dados, só o período Dilma/Temer teve alta maior até o mês 46, de 19,0 pontos.
+
+## Dados
+
+- **Fontes.** IBGE (PIB, PNAD Contínua e IPCA), Banco Central (Selic, câmbio real, dívida bruta, transações correntes e IVG-R) e B3, via Ipeadata (Ibovespa). Os dados vêm dos pacotes R GetBCBData, sidrar e ipeadatar.
+- **Valores reais.** A renda já vem deflacionada pelo IBGE. O Ibovespa e o IVG-R são deflacionados pelo IPCA, e o câmbio é a taxa efetiva real. O juro real é a Selic acumulada em 12 meses descontada do IPCA do mesmo período.
+- **Ajuste sazonal.** Na visão acumulada, desemprego e renda usam a série com ajuste sazonal (STL com padrão sazonal fixo). Câmbio e Ibovespa aparecem como média móvel de três meses.
+- **Período.** Os dados vão até outubro de 2026. PIB, câmbio e IVG-R vão até setembro.
+- **Código.** A página e o tratamento dos dados estão no repositório [ekio-viz](https://github.com/viniciusoike/ekio-viz/tree/main/interactive/mandatos).

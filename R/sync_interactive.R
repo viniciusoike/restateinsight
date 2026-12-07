@@ -7,6 +7,10 @@
 # USAGE (from the project root)
 #   Rscript R/sync_interactive.R            # sync every page in `pages`
 #   Rscript R/sync_interactive.R congresso  # sync one page
+#   EKIO_VIZ_DIR=~/GitHub/ekio-viz-x Rscript R/sync_interactive.R mandatos
+#
+# EKIO_VIZ_DIR points to another ekio-viz checkout, such as a worktree with
+# unmerged changes; it defaults to ../ekio-viz.
 #
 # Only index.html and top-level .js files are copied. R scripts, data
 # extracts and READMEs stay in ekio-viz.
@@ -16,12 +20,14 @@ library(fs)
 
 # Config ---------------------------------------------------------------------
 
-ekio_viz_dir <- path("..", "ekio-viz", "interactive")
+ekio_viz_root <- Sys.getenv("EKIO_VIZ_DIR", unset = path("..", "ekio-viz"))
+ekio_viz_dir <- path(path_expand(ekio_viz_root), "interactive")
 
 # ekio-viz folder name = blog slug under static/interactive/
 pages <- c(
   congresso = "congresso-2027",
-  `eleicao-br` = "eleicao-br-2026"
+  `eleicao-br` = "eleicao-br-2026",
+  mandatos = "economia-mandatos"
 )
 
 # Functions ------------------------------------------------------------------
