@@ -28,9 +28,11 @@ carto_tiles <- function(
     )
   }
 
+  # Voyager is served from rastertiles/; the other styles from the root
+  tile_path <- if (style == "voyager") "rastertiles/voyager" else style
   url <- sprintf(
     "https://{s}.basemaps.cartocdn.com/%s/{z}/{x}/{y}{r}.png?key=%s",
-    style,
+    tile_path,
     key
   )
   leaflet::addTiles(

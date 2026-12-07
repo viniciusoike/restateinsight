@@ -30,3 +30,11 @@ test_that("a missing key is an error that names the variable", {
   withr::local_envvar(CARTO_API_KEY = "")
   expect_error(carto_tiles(leaflet::leaflet()), "CARTO_API_KEY")
 })
+
+test_that("voyager uses CARTO's rastertiles path", {
+  map <- carto_tiles(leaflet::leaflet(), style = "voyager", key = "abc123")
+  expect_equal(
+    tile_call(map)$args[[1]],
+    "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=abc123"
+  )
+})
