@@ -37,7 +37,7 @@ Post computations are cached under `_freeze/`, so a render reuses prior results 
 - `posts/` - Blog post source files organized by category (`brazil-in-charts/`, `general-posts/`, `shiny-apps/`, `tutorial-ggplot2/`, `tutorial-tidyverse/`)
 - `static/` - Images, data files, and the chart gallery registry (`static/gallery/gallery.json`)
 - `_freeze/` - Cached computation results for faster rendering
-- `_site/` - Generated static website output
+- `_site/` - Generated static website output (not tracked; GitHub Actions renders and deploys the site)
 - `R/` - Helper scripts (thumbnail generation, gallery build, figure export)
 
 See [`GALLERY.md`](GALLERY.md) for the chart-gallery workflow and [`CLAUDE.md`](CLAUDE.md) for the full contributor guide.
