@@ -3,9 +3,9 @@
 All published imagery. Referenced from posts as absolute paths
 (`/static/images/...`) and from the gallery via `static/gallery/gallery.json`.
 
-## Two distinct "thumbnail" systems
+## Three distinct "thumbnail" systems
 
-The word "thumb" appears in two unrelated places. Don't conflate them:
+The word "thumb" appears in three unrelated places. Don't conflate them:
 
 1. **Gallery thumbnails** — `<image-dir>/thumbs/<stem>.webp`
    Small WebP previews shown on gallery cards. **Auto-generated** by
@@ -19,6 +19,12 @@ The word "thumb" appears in two unrelated places. Don't conflate them:
    the blog listing. PNG/SVG, one per post, **not** auto-generated and **not**
    part of the gallery pipeline. ~20 posts reference these.
 
+3. **Listing thumbnails** — `listing/<cover path>.webp`
+   Small WebP copies (800px) of the post covers, shown on the cards of the
+   blog and tutorial listings. **Auto-generated** by
+   `Rscript R/listing_thumbs.R --build`, which also runs after each render to
+   point the cards to them. Social media previews keep the full cover.
+
 (A clearer name for #2 would be `post-cards/`, but renaming it means editing
 the `image:` field in ~20 posts and re-rendering each `_site` page — deferred
 with the rest of the casing cleanup below.)
@@ -30,6 +36,7 @@ with the rest of the casing cleanup below.)
 | `posts/<slug>/`      | Figures highlighted from a post (+ `thumbs/` for gallery) | `gallery.json`, the post   |
 | `standalone/`        | Gallery charts with no associated post (+ `thumbs/`)      | `gallery.json`             |
 | `chart-challenge/<year>/` | 30DayChartChallenge entries (+ `thumbs/`)            | `gallery.json`             |
+| `listing/`           | 800px WebP copies of the covers, for listing cards        | `R/listing_thumbs.R`       |
 | `thumbnails/`        | Post-card cover images (YAML `image:` field)              | post front matter          |
 | `maps/`              | Map/choropleth figures embedded in posts                  | posts                      |
 | `spo_metro/`         | São Paulo metro study figures + `webscrape/` screenshots  | posts (7)                  |

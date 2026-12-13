@@ -87,6 +87,17 @@ before registering it.
 
 Create `posts/<category>/<YYYY-MM-slug>/index.qmd`. The `_metadata.yml` in `posts/` sets shared defaults.
 
+Keep pages light after rendering a new or re-executed post:
+
+1. `Rscript R/optimize_figures.R --apply` — minifies heavy SVGs, turns the
+   largest frozen maps into WebP, and trims Leaflet coordinates. Only needed
+   for posts with maps. Requires `brew install svgo librsvg webp`.
+2. `quarto render blog.qmd`, then `Rscript R/listing_thumbs.R --build` — makes
+   the 800px card thumbnail of the post cover. Commit `static/images/listing/`.
+
+Two steps need no action: `R/lazy-images.lua` defers the images of each post,
+and CI compresses PNGs before deploying.
+
 ## Draft Posts
 
 A post with `draft: true` renders to a 90-byte empty page. That is Quarto's
@@ -139,7 +150,7 @@ has changed enough that the copy feels stale.
   - A project render replays the frozen markdown and never executes, but it also **ignores source edits**: the freeze stores its own copy of the front matter and body.
   - `quarto render <file>` always executes, freeze or not. `quarto render <file> --use-freezer` replays the freeze without executing.
   - After a presentation-only front matter edit or a URL/path replacement against a current freeze, run `Rscript R/bless_freeze.R` (dry run, `--apply` to write). Other edits require a fresh render.
-  - `Rscript R/prune_build_cache.R` removes orphaned `_freeze/` entries and stale `.quarto/` session temp dirs.
+  - `Rscript R/prune_build_cache.R` removes orphaned `_freeze/` entries and stale `.quarto/` session temp dirs. Figures that no page shows (left behind when a chunk gets a label) double as visual references: move them with `--archive-to <folder>`, never delete them.
   - Migration status and open work: `_notes/migration-plan.md`.
 
 ## Code Style
