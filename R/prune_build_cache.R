@@ -57,7 +57,10 @@ read_text <- function(path) {
 }
 
 # Figures missing from their own document's frozen markdown and from every
-# other file that could link to them by their published path.
+# other file that could link to them. Links are matched from the post's folder
+# on ("<slug>/index_files/figure-html/x.png"), which covers absolute paths and
+# relative ones from a sibling post. All figures of a renamed or deleted post
+# count as orphans.
 find_orphan_figures <- function(freeze_root) {
   figures <- as.character(dir_ls(
     freeze_root,
@@ -82,23 +85,34 @@ find_orphan_figures <- function(freeze_root) {
   )
   all_text <- c(frozen_text, vapply(sources, read_text, character(1)))
 
-  contains <- function(text, pattern) {
-    return(any(grepl(pattern, text, fixed = TRUE)))
+  # Links may encode spaces and accents ("plot%202.png")
+  contains <- function(text, link) {
+    links <- unique(c(link, utils::URLencode(link)))
+
+    return(any(vapply(
+      links,
+      function(x) any(grepl(x, text, fixed = TRUE)),
+      logical(1)
+    )))
   }
   is_orphan <- vapply(
     seq_along(figures),
     function(i) {
-      in_page <- path("figure-html", path_file(figures[[i]]))
-      published <- paste0(
-        path_rel(doc_dirs[[i]], start = "_freeze"),
-        "_files/",
-        in_page
-      )
+      doc <- path_rel(doc_dirs[[i]], start = "_freeze")
+      if (!file_exists(paste0(doc, ".qmd"))) {
+        return(TRUE)
+      }
+      in_page <- paste0("figure-html/", path_file(figures[[i]]))
+      stem <- if (path_file(doc) == "index") {
+        path(path_file(path_dir(doc)), "index")
+      } else {
+        path_file(doc)
+      }
       is_own <- frozen_dirs == doc_dirs[[i]]
 
       return(
         !contains(frozen_text[is_own], in_page) &&
-          !contains(all_text, published)
+          !contains(all_text, paste0(stem, "_files/", in_page))
       )
     },
     logical(1)
@@ -116,36 +130,56 @@ figure_post <- function(figures) {
   return(path_file(docs))
 }
 
-# Copies each figure, checks the copy, then deletes the original. A different
-# figure already archived under the same name is kept: the new one gets a
-# suffix from its md5.
-archive_figures <- function(figures, archive_dir) {
-  targets <- path(archive_dir, figure_post(figures), path_file(figures))
-  hashes <- unname(tools::md5sum(figures))
-  is_taken <- file_exists(targets) & unname(tools::md5sum(targets)) != hashes
-  targets[is_taken] <- path(
-    path_dir(targets[is_taken]),
-    paste0(
-      path_ext_remove(path_file(targets[is_taken])),
-      "-",
-      substr(hashes[is_taken], 1, 8),
-      ".",
-      path_ext(targets[is_taken])
+# Where to archive a figure: its own name or, when a different figure already
+# has that name, the name plus the figure's md5. Never an occupied path, unless
+# it holds the same figure.
+archive_target <- function(figure, archive_dir) {
+  hash <- unname(tools::md5sum(figure))
+  name <- path_file(figure)
+  folder <- path(archive_dir, figure_post(figure))
+  candidates <- path(
+    folder,
+    c(
+      name,
+      paste0(
+        path_ext_remove(name),
+        "-",
+        c(substr(hash, 1, 8), hash),
+        ".",
+        path_ext(name)
+      )
     )
   )
+  is_free <- !file_exists(candidates) |
+    unname(tools::md5sum(candidates)) %in% hash
+  if (!any(is_free)) {
+    cli_abort(
+      "No free name for {.path {figure}} in {.path {folder}}. Nothing was deleted."
+    )
+  }
 
-  dir_create(unique(path_dir(targets)))
-  file_copy(figures, targets, overwrite = TRUE)
-  is_intact <- unname(tools::md5sum(targets)) == hashes
-  if (!all(is_intact)) {
-    cli_abort(c(
-      "{sum(!is_intact)} figure{?s} did not copy correctly to {.path {archive_dir}}.",
-      "i" = "No figure was deleted from {.path _freeze}."
-    ))
+  return(candidates[is_free][[1]])
+}
+
+# Copies every figure and checks the copies before deleting any original.
+archive_figures <- function(figures, archive_dir) {
+  for (figure in figures) {
+    target <- archive_target(figure, archive_dir)
+    dir_create(path_dir(target))
+    if (!file_exists(target)) {
+      file_copy(figure, target, overwrite = FALSE)
+    }
+    if (
+      !identical(unname(tools::md5sum(target)), unname(tools::md5sum(figure)))
+    ) {
+      cli_abort(
+        "{.path {figure}} did not copy correctly to {.path {target}}. Nothing was deleted."
+      )
+    }
   }
   file_delete(figures)
 
-  return(invisible(targets))
+  return(invisible(figures))
 }
 
 find_session_temps <- function(quarto_dir) {
@@ -222,9 +256,19 @@ if (
 
 orphans <- find_freeze_orphans(FREEZE_ROOT)
 orphan_figures <- find_orphan_figures(FREEZE_ROOT)
-orphan_figures <- orphan_figures[
-  !path_dir(path_dir(orphan_figures)) %in% orphans
-]
+
+# A renamed post's freeze may hold the only copy of its figures
+holds_figures <- vapply(
+  orphans,
+  function(d) any(path_has_parent(orphan_figures, d)),
+  logical(1)
+)
+if (is.null(archive_dir) && any(holds_figures)) {
+  cli_alert_warning(
+    "Keeping {sum(holds_figures)} orphaned freeze entr{?y/ies} with figures. Use {.code --archive-to <folder>} to archive the figures and delete the rest."
+  )
+  orphans <- orphans[!holds_figures]
+}
 temps <- find_session_temps(QUARTO_DIR)
 
 skip_temps <- length(temps) > 0 && quarto_is_running()
@@ -264,14 +308,6 @@ if (!apply_changes) {
   quit(save = "no")
 }
 
-dir_delete(orphans)
-remove_empty_parents(orphans, stop_at = FREEZE_ROOT)
-dir_delete(temps)
-
-cli_rule()
-cli_alert_success(
-  "Removed {length(orphans)} freeze entr{?y/ies} and {length(temps)} temp dir{?s}."
-)
 if (length(orphan_figures) > 0 && is.null(archive_dir)) {
   cli_alert_warning(
     "Kept {length(orphan_figures)} orphaned figure{?s}. Move {?it/them} with {.code --archive-to <folder>}."
@@ -282,6 +318,15 @@ if (length(orphan_figures) > 0 && is.null(archive_dir)) {
     "Moved {length(orphan_figures)} orphaned figure{?s} to {.path {archive_dir}}."
   )
 }
+
+dir_delete(orphans)
+remove_empty_parents(orphans, stop_at = FREEZE_ROOT)
+dir_delete(temps)
+
+cli_rule()
+cli_alert_success(
+  "Removed {length(orphans)} freeze entr{?y/ies} and {length(temps)} temp dir{?s}."
+)
 cli_alert_info(
   "Review with {.code git status _freeze}; undo with {.code git restore _freeze}."
 )

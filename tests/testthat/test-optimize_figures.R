@@ -133,3 +133,16 @@ test_that("a dry run changes nothing", {
   expect_match(run$text, "map-1.svg", fixed = TRUE)
   expect_identical(tools::md5sum(files), before)
 })
+
+test_that("a leftover SVG that the page does not show is skipped", {
+  skip_without_tools()
+  make_figure_fixture()
+  stale <- "_freeze/posts/cat/a/index/figure-html/a-stale-1.svg"
+  write_file(stale, make_svg())
+
+  run <- run_optimize("--apply", "--webp-above", "0.001")
+
+  expect_equal(run$status, 0L)
+  expect_true(file.exists(stale))
+  expect_true(file.exists(fs::path_ext_set(fixture_svg, "webp")))
+})

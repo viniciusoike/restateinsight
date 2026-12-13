@@ -96,3 +96,66 @@ test_that("an archived figure with the same name is not overwritten", {
   archived <- vapply(fs::dir_ls("refs/a"), readLines, character(1))
   expect_setequal(archived, c("older reference", "left behind"))
 })
+
+test_that("figures of a renamed post are archived before its freeze goes", {
+  make_prune_fixture()
+  old <- "_freeze/posts/cat/old-name/index"
+  write_file(fs::path(old, "execute-results/html.json"), "{}")
+  write_file(fs::path(old, "figure-html/last-1.svg"), "only copy")
+
+  run_prune("--apply", "--archive-to", "refs")
+
+  expect_equal(readLines("refs/old-name/last-1.svg"), "only copy")
+  expect_false(dir.exists(old))
+})
+
+test_that("without an archive, the freeze of a renamed post keeps its figures", {
+  make_prune_fixture()
+  figure <- "_freeze/posts/cat/old-name/index/figure-html/last-1.svg"
+  write_file(figure, "only copy")
+
+  run_prune("--apply")
+
+  expect_true(file.exists(figure))
+})
+
+test_that("no archived figure is lost when the fallback name is also taken", {
+  figures <- make_prune_fixture()
+  hash <- tools::md5sum(fs::path(figures, "unnamed-chunk-2-1.svg"))
+  fallback <- paste0("refs/a/unnamed-chunk-2-1-", substr(hash, 1, 8), ".svg")
+  write_file("refs/a/unnamed-chunk-2-1.svg", "first reference")
+  write_file(fallback, "second reference")
+
+  run_prune("--apply", "--archive-to", "refs")
+
+  kept <- c(
+    vapply(fs::dir_ls("refs/a"), readLines, character(1)),
+    if (file.exists(fs::path(figures, "unnamed-chunk-2-1.svg"))) "left behind"
+  )
+  expect_setequal(kept, c("first reference", "second reference", "left behind"))
+})
+
+test_that("a figure linked by a relative path from a sibling post stays", {
+  figures <- make_prune_fixture()
+  write_file(
+    "posts/cat/b/index.qmd",
+    "![](../a/index_files/figure-html/unnamed-chunk-2-1.svg)"
+  )
+
+  run_prune("--apply", "--archive-to", "refs")
+
+  expect_true(file.exists(fs::path(figures, "unnamed-chunk-2-1.svg")))
+})
+
+test_that("a link with an encoded space keeps its figure", {
+  figures <- make_prune_fixture()
+  write_file(fs::path(figures, "plot 2.png"), "linked")
+  write_file(
+    "posts/cat/b/index.qmd",
+    "![](../a/index_files/figure-html/plot%202.png)"
+  )
+
+  run_prune("--apply", "--archive-to", "refs")
+
+  expect_true(file.exists(fs::path(figures, "plot 2.png")))
+})

@@ -173,19 +173,33 @@ svg_to_webp <- function(svg, webp) {
   return(invisible(webp))
 }
 
+frozen_markdown_path <- function(svg) {
+  return(path(path_dir(path_dir(svg)), "execute-results/html.json"))
+}
+
+# FALSE for leftovers of renamed chunks, which prune_build_cache.R archives
+is_shown <- function(svg) {
+  results <- frozen_markdown_path(svg)
+  link <- paste0("figure-html/", path_file(svg))
+
+  return(
+    file_exists(results) && grepl(link, read_text(results), fixed = TRUE)
+  )
+}
+
 # Replaces a frozen SVG by a WebP and points the frozen markdown to it
 convert_frozen_svg <- function(svg) {
   webp <- path_ext_set(svg, "webp")
-  results <- path(path_dir(path_dir(svg)), "execute-results/html.json")
-  old_ref <- path("figure-html", path_file(svg))
-  new_ref <- path("figure-html", path_file(webp))
-  frozen <- read_text(results)
-  if (!grepl(old_ref, frozen, fixed = TRUE)) {
-    cli_abort("{.path {results}} does not mention {.path {old_ref}}.")
-  }
+  results <- frozen_markdown_path(svg)
 
   svg_to_webp(svg, webp)
-  write_text(gsub(old_ref, new_ref, frozen, fixed = TRUE), results)
+  frozen <- gsub(
+    paste0("figure-html/", path_file(svg)),
+    paste0("figure-html/", path_file(webp)),
+    read_text(results),
+    fixed = TRUE
+  )
+  write_text(frozen, results)
   file_delete(svg)
 
   return(invisible(webp))
@@ -263,7 +277,7 @@ for (svg in cli_progress_along(svgs, name = "Minifying SVGs")) {
 cli_alert_success("SVGs: {sum(svg_bytes)} to {sum(file_size(svgs))}.")
 
 cli_h1("SVGs replaced by WebP")
-frozen_svgs <- find_frozen_svgs()
+frozen_svgs <- Filter(is_shown, find_frozen_svgs())
 is_above <- vapply(frozen_svgs, compressed_mb, numeric(1)) > webp_above
 for (svg in frozen_svgs[is_above]) {
   webp <- convert_frozen_svg(svg)
