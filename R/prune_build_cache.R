@@ -56,19 +56,30 @@ read_text <- function(path) {
   return(text)
 }
 
+# "_freeze/posts/<cat>/<slug>/index/figure-html/x.svg" -> the part before
+# "/figure-html"
+figure_doc <- function(figures) {
+  return(sub("/figure-html/.*$", "", figures))
+}
+
 # Figures missing from their own document's frozen markdown and from every
 # other file that could link to them. Links are matched from the post's folder
 # on ("<slug>/index_files/figure-html/x.png"), which covers absolute paths and
-# relative ones from a sibling post. All figures of a renamed or deleted post
-# count as orphans.
+# relative ones from a sibling post. Everything a renamed or deleted post left
+# in figure-html/ counts as an orphan, widgets and PDFs included.
 find_orphan_figures <- function(freeze_root) {
-  figures <- as.character(dir_ls(
+  files <- as.character(dir_ls(
     freeze_root,
     recurse = TRUE,
     type = "file",
-    regexp = FIGURE_PATTERN
+    regexp = "/figure-html/"
   ))
-  doc_dirs <- as.character(path_dir(path_dir(figures)))
+  has_source <- file_exists(paste0(
+    path_rel(figure_doc(files), start = "_freeze"),
+    ".qmd"
+  ))
+  figures <- files[!has_source | grepl(FIGURE_PATTERN, files)]
+  doc_dirs <- figure_doc(figures)
 
   frozen <- dir_ls(
     freeze_root,
@@ -87,7 +98,9 @@ find_orphan_figures <- function(freeze_root) {
 
   # Links may encode spaces and accents ("plot%202.png")
   contains <- function(text, link) {
-    links <- unique(c(link, utils::URLencode(link)))
+    encoded <- utils::URLencode(link)
+    lowercase <- gsub("(%[0-9A-F]{2})", "\\L\\1", encoded, perl = TRUE)
+    links <- unique(c(link, encoded, lowercase))
 
     return(any(vapply(
       links,
@@ -123,7 +136,7 @@ find_orphan_figures <- function(freeze_root) {
 
 # "_freeze/posts/<cat>/<slug>/index/figure-html/x.svg" -> "<slug>"
 figure_post <- function(figures) {
-  docs <- path_dir(path_dir(figures))
+  docs <- figure_doc(figures)
   is_index <- path_file(docs) == "index"
   docs[is_index] <- path_dir(docs[is_index])
 
@@ -136,7 +149,11 @@ figure_post <- function(figures) {
 archive_target <- function(figure, archive_dir) {
   hash <- unname(tools::md5sum(figure))
   name <- path_file(figure)
-  folder <- path(archive_dir, figure_post(figure))
+  folder <- path(
+    archive_dir,
+    figure_post(figure),
+    path_dir(sub("^.*/figure-html/", "", figure))
+  )
   candidates <- path(
     folder,
     c(
@@ -180,6 +197,16 @@ archive_figures <- function(figures, archive_dir) {
   file_delete(figures)
 
   return(invisible(figures))
+}
+
+# Resolves symlinks for a folder that may not exist yet
+path_real_or_abs <- function(folder) {
+  existing <- path_abs(folder)
+  while (!dir_exists(existing)) {
+    existing <- path_dir(existing)
+  }
+
+  return(path(path_real(existing), path_rel(path_abs(folder), existing)))
 }
 
 find_session_temps <- function(quarto_dir) {
@@ -252,6 +279,12 @@ if (
   !is.null(archive_dir) && (is.na(archive_dir) || startsWith(archive_dir, "--"))
 ) {
   cli_abort("{.code --archive-to} needs a folder.")
+}
+if (
+  !is.null(archive_dir) &&
+    path_has_parent(path_real_or_abs(archive_dir), path_real(FREEZE_ROOT))
+) {
+  cli_abort("{.code --archive-to} must be outside {.path _freeze/}.")
 }
 
 orphans <- find_freeze_orphans(FREEZE_ROOT)

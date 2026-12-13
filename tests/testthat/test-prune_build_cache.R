@@ -159,3 +159,40 @@ test_that("a link with an encoded space keeps its figure", {
 
   expect_true(file.exists(fs::path(figures, "plot 2.png")))
 })
+
+test_that("widgets and PDFs of a renamed post are archived with their folders", {
+  make_prune_fixture()
+  old <- "_freeze/posts/cat/old-name/index"
+  write_file(fs::path(old, "figure-html/widgets/map.html"), "widget")
+  write_file(fs::path(old, "figure-html/plot-1.pdf"), "pdf")
+
+  run_prune("--apply")
+  expect_true(file.exists(fs::path(old, "figure-html/widgets/map.html")))
+
+  run_prune("--apply", "--archive-to", "refs")
+  expect_equal(readLines("refs/old-name/widgets/map.html"), "widget")
+  expect_equal(readLines("refs/old-name/plot-1.pdf"), "pdf")
+  expect_false(dir.exists(old))
+})
+
+test_that("an archive inside the freeze is refused", {
+  figures <- make_prune_fixture()
+
+  run <- run_prune("--apply", "--archive-to", "_freeze/posts/refs")
+
+  expect_gt(run$status, 0L)
+  expect_true(file.exists(fs::path(figures, "unnamed-chunk-2-1.svg")))
+})
+
+test_that("links with lowercase percent escapes keep their figure", {
+  figures <- make_prune_fixture()
+  write_file(fs::path(figures, "preço-1.png"), "linked")
+  write_file(
+    "posts/cat/b/index.qmd",
+    "![](../a/index_files/figure-html/pre%c3%a7o-1.png)"
+  )
+
+  run_prune("--apply", "--archive-to", "refs")
+
+  expect_true(file.exists(fs::path(figures, "preço-1.png")))
+})
