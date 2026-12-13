@@ -4,23 +4,26 @@ Quarto-based personal blog deployed to Netlify at restateinsight.com.
 Focus: economics, urban analytics, and data visualization (primarily Brazil).
 
 - **Never run a bare `quarto render` to "sync", "rebuild", or "regenerate" `_site/`.**
-  It re-renders all ~165 documents (slow) and rewrites the whole tracked `_site/`
-  tree, producing thousands of spurious diffs plus stray intermediate `.html` /
-  `index_files/` next to every source `.qmd`. `freeze: true` only caches R
-  *compute*, not HTML rendering — it does **not** make a full render cheap.
+  It re-renders all ~165 documents (slow) and can leave stray intermediate
+  `.html` / `index_files/` next to the source `.qmd` files. `freeze: true` only
+  caches R *compute*, not HTML rendering — it does **not** make a full render
+  cheap. CI renders the whole site on every push; `_site/` is local and ignored
+  by git.
 
 ## Commands
 
 ```bash
 quarto preview                 # local dev server on port 4200
 quarto render <path/to/file>   # render ONE page only (see warning below)
-quarto publish netlify         # deploy to production
 ```
 
+Pushing to `main` deploys the site: GitHub Actions renders it and publishes to
+Netlify. Pull requests get a preview link.
+
 > **Never run a bare `quarto render`.** It rebuilds all ~165 documents from
-> scratch (minutes long) and rewrites the entire tracked `_site/` tree. Always
-> scope renders to the file(s) you changed: `quarto render posts/<cat>/<slug>/index.qmd`.
-> See the Gotchas section.
+> scratch (minutes long). Always scope renders to the file(s) you changed:
+> `quarto render posts/<cat>/<slug>/index.qmd`. The one exception is a fresh
+> clone, which has no `_site/` yet. See the Gotchas section.
 
 ## Architecture
 
@@ -131,20 +134,20 @@ has changed enough that the copy feels stale.
 ## Gotchas
 
 - **Never run a bare `quarto render` to "sync", "rebuild", or "regenerate" `_site/`.**
-  It re-renders all ~165 documents (slow) and rewrites the whole tracked `_site/`
-  tree, producing thousands of spurious diffs plus stray intermediate `.html` /
-  `index_files/` next to every source `.qmd`. `freeze: true` only caches R
-  *compute*, not HTML rendering — it does **not** make a full render cheap.
+  It re-renders all ~165 documents (slow) and can leave stray intermediate
+  `.html` / `index_files/` next to the source `.qmd` files. `freeze: true` only
+  caches R *compute*, not HTML rendering — it does **not** make a full render
+  cheap. CI renders the whole site on every push; `_site/` is local and ignored
+  by git.
   - To rebuild specific pages: `quarto render posts/<cat>/<slug>/index.qmd` (one
     or more explicit paths), or use `quarto preview` for iterating.
-  - **Resolving `_site/` merge conflicts:** do **not** re-render the whole site.
-    `_site/` is committed build output; take one side of the conflict (e.g.
-    `git checkout --ours -- _site/...`) or render only the handful of changed
-    pages, then commit. The author refreshes `_site/` via their own targeted
-    renders / `quarto publish netlify`, not a wholesale rebuild.
-  - If a full render was started by mistake: kill it, `git restore .` to undo the
-    `_site/` churn, then `git clean -fd` (excluding any pre-existing untracked
-    dirs) to delete the stray root-level `.html` and `index_files/` intermediates.
+  - **Deploys come from GitHub Actions only** (`.github/workflows/netlify.yml`).
+    It renders the site from the sources and `_freeze/`, so a post reaches
+    production only when its `_freeze/` entry is committed. `netlify.toml`
+    turns off Netlify's own builds.
+  - If a full render was started by mistake: kill it, then `git clean -fd`
+    (excluding any pre-existing untracked dirs) to delete the stray root-level
+    `.html` and `index_files/` intermediates.
 - **`_quarto.yml` controls the entire website.** Edit with extreme care — a bad change here can break every page. Test with `quarto preview` before committing.
 - **`freeze: true`** is set in `posts/_metadata.yml`, so post compute outputs are cached under `_freeze/`. Don't delete `_freeze/` casually — re-running every post's code is slow.
   - A project render replays the frozen markdown and never executes, but it also **ignores source edits**: the freeze stores its own copy of the front matter and body.

@@ -27,8 +27,9 @@ Requires [Quarto](https://quarto.org) and R (with the tidyverse and the packages
 ```bash
 quarto preview          # local dev server on port 4200
 quarto render           # full static build → _site/
-quarto publish netlify  # deploy to production
 ```
+
+Pushing to `main` deploys the site: GitHub Actions renders it and publishes to Netlify. Pull requests get a preview link.
 
 Post computations are cached under `_freeze/`, so a render reuses prior results instead of re-running every post. To force a single post to re-execute, delete only its subdirectory under `_freeze/`.
 
@@ -37,7 +38,7 @@ Post computations are cached under `_freeze/`, so a render reuses prior results 
 - `posts/` - Blog post source files organized by category (`brazil-in-charts/`, `general-posts/`, `shiny-apps/`, `tutorial-ggplot2/`, `tutorial-tidyverse/`)
 - `static/` - Images, data files, and the chart gallery registry (`static/gallery/gallery.json`)
 - `_freeze/` - Cached computation results for faster rendering
-- `_site/` - Generated static website output
+- `_site/` - Generated static website output (not tracked; GitHub Actions renders and deploys the site)
 - `R/` - Helper scripts (thumbnail generation, gallery build, figure export)
 
 See [`GALLERY.md`](GALLERY.md) for the chart-gallery workflow and [`CLAUDE.md`](CLAUDE.md) for the full contributor guide.
