@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A economia ao longo dos mandatos presidenciais</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;600&family=Lato:wght@400;700&family=Lora:wght@600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/@observablehq/plot@0.6"></script>
+<style>
+  :root {
+    --bg: #FFF1E5;        /* EKIO orange-100, the FT-like cream */
+    --ink: #28292C;       /* gray-800 */
+    --ink-mid: #505358;   /* gray-600 */
+    --ink-light: #898E93; /* gray-400 */
+    --rule: #E3D7CC;
+    --tl-label: 130px;    /* width of the timeline label column */
+    --tl-row: 22px;       /* height of a timeline row */
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.45 Lato, system-ui, sans-serif;
+  }
+  a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font: 700 2rem/1.15 Lora, Georgia, serif; margin: 0 0 6px; }
+  .lede { color: var(--ink-mid); max-width: 70ch; margin: 0 0 20px; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 20px; }
+  .controls fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center; }
+  .controls legend { float: left; margin-right: 8px; font: 600 .85rem "Host Grotesk", sans-serif; color: var(--ink-mid); }
+  .controls label { cursor: pointer; }
+  .controls input { position: absolute; opacity: 0; }
+  .controls span {
+    display: inline-block; padding: 4px 12px; border: 1px solid var(--ink-light);
+    border-radius: 999px; font-size: .9rem; white-space: nowrap;
+  }
+  .controls input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .controls input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* Timeline: one row per term, doubling as the legend and term selector. */
+  .timeline { margin: 0 0 24px; position: relative; }
+  .tl-row { display: grid; grid-template-columns: var(--tl-label) 1fr; align-items: center; height: var(--tl-row); cursor: pointer; }
+  .tl-label { font: 600 .8rem "Host Grotesk", sans-serif; color: var(--ink-mid); display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+  .tl-label input { margin: 0; accent-color: var(--ink); }
+  .tl-row.off .tl-track, .tl-row.off .tl-label { opacity: .3; }
+  .tl-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; font-size: .8rem; color: var(--ink-mid); }
+  .tl-head strong { font: 600 .85rem "Host Grotesk", sans-serif; }
+  .tl-head button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+  .tl-track { position: relative; height: 100%; }
+  .tl-seg { position: absolute; top: calc(50% - 3px); height: 6px; border-radius: 3px; }
+  .tl-event { position: absolute; top: 50%; width: 11px; height: 11px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--bg); border: 2px solid var(--ink); }
+  .tl-event b { display: none; }
+  /* Labels sit on the bar, beside their dot, over a patch of background. */
+  .tl-event-label { position: absolute; top: 50%; font-size: .72rem; line-height: 1.2; color: var(--ink); white-space: nowrap; background: var(--bg); padding: 0 4px; transform: translate(6px, -50%); }
+  .tl-event-label.left { transform: translate(calc(-100% - 6px), -50%); }
+  .tl-notes { display: none; margin: 4px 0 0; font-size: .7rem; line-height: 1.35; color: var(--ink-mid); }
+  .tl-notes b { color: var(--ink); }
+  .tl-notes span { white-space: nowrap; }
+  .tl-axis { display: grid; grid-template-columns: var(--tl-label) 1fr; font-size: .75rem; color: var(--ink-light); }
+  .tl-axis div { position: relative; height: 16px; }
+  .tl-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tl-axis span:last-child { transform: translateX(-100%); }
+  .tl-cursor { position: absolute; top: 0; bottom: 16px; width: 1px; background: var(--ink); pointer-events: none; display: none; }
+  .dim .tl-row:not(.active) { opacity: .3; }
+
+  .panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 28px 32px; }
+  /* Panels in a row stretch to the same height; pushing the chart to the
+     bottom keeps plot areas aligned when a title or note wraps. */
+  .panel { margin: 0; min-width: 0; display: flex; flex-direction: column; }
+  .panel > svg:last-child { margin-top: auto; }
+  .cal-head { margin-bottom: 2px; }
+  .cal-key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; margin: 2px 0 8px; }
+  .cal-key span { display: inline-flex; align-items: center; gap: 5px; }
+  .cal-key i { width: 14px; height: 4px; }
+  .panels.mode-grid, .panels.mode-calendar { grid-template-columns: 1fr; gap: 14px; }
+  .mode-grid .panel h2, .mode-calendar .panel h2 { font-size: .95rem; }
+  main[data-mode="calendar"] .view-field { display: none; }
+  main[data-mode="calendar"] .tl-cursor { display: none !important; }
+  .panel h2 { font: 700 1.05rem Lora, Georgia, serif; margin: 0; }
+  .panel .unit { font-size: .8rem; color: var(--ink-light); margin: 0 0 4px; }
+  .panel svg { overflow: visible; display: block; }
+  .dim .panel g[class^="t-"]:not(.active) { opacity: .12; }
+  .dim .panel g[class^="t-"].active path { stroke-width: 2.6; }
+
+  .tooltip {
+    position: fixed; pointer-events: none; display: none; z-index: 10;
+    background: #fff; border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0,0,0,.08);
+    padding: 8px 10px; font-size: .8rem; width: max-content;
+    min-width: min(200px, calc(100vw - 16px)); max-width: calc(100vw - 16px);
+  }
+  .tooltip .head { font-weight: 700; margin-bottom: 4px; }
+  .tooltip .row { display: grid; grid-template-columns: 10px 1fr auto; gap: 6px; align-items: center; }
+  .tooltip .row.active { font-weight: 700; }
+  .tooltip .sw { width: 10px; height: 3px; }
+  .tooltip .val { font-variant-numeric: tabular-nums; }
+  .tooltip .when { color: var(--ink-light); font-size: .72rem; margin-left: 4px; }
+
+  /* When event labels would collide (app.js sets .compact), the dots carry a
+     number, explained below the timeline. */
+  .timeline.compact .tl-event-label { display: none; }
+  .timeline.compact .tl-event { width: 14px; height: 14px; border-width: 1.5px; display: grid; place-items: center; }
+  .timeline.compact .tl-event b { display: block; font-size: .6rem; line-height: 1; }
+  .timeline.compact .tl-notes { display: block; }
+  @media (max-width: 600px) {
+    :root { --tl-label: 118px; --tl-row: 20px; }
+    h1 { font-size: 1.6rem; }
+    .tl-axis span:nth-child(2), .tl-axis span:nth-child(4) { display: none; }
+  }
+
+  .about { margin-top: 56px; border-top: 1px solid var(--rule); padding-top: 24px; max-width: 900px; }
+  .about h2 { font: 700 1.4rem Lora, Georgia, serif; margin: 0 0 12px; }
+  .about h3 { font: 700 1.05rem Lora, Georgia, serif; margin: 24px 0 8px; }
+  .about p { margin: 0 0 10px; max-width: 75ch; }
+  .about table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  .about th, .about td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); }
+  .about th { font: 600 .8rem "Host Grotesk", sans-serif; color: var(--ink-mid); }
+  .about td:first-child { font-weight: 700; white-space: nowrap; }
+  .about code { font-size: .8rem; }
+  @media (max-width: 600px) { .about table { display: block; overflow-x: auto; } }
+
+  footer { margin-top: 40px; font-size: .8rem; color: var(--ink-mid); max-width: 80ch; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A economia ao longo dos mandatos presidenciais</h1>
+  <p class="lede">Cada linha é um mandato presidencial, alinhado pelo mês desde a posse.</p>
+
+  <form class="controls">
+    <fieldset>
+      <legend>Formato</legend>
+      <label><input type="radio" name="mode" value="overlay" checked><span>Sobreposto</span></label>
+      <label><input type="radio" name="mode" value="grid"><span>Grade</span></label>
+      <label><input type="radio" name="mode" value="calendar"><span>Calendário</span></label>
+    </fieldset>
+    <fieldset class="view-field">
+      <legend>Visão</legend>
+      <label><input type="radio" name="view" value="stock" checked><span>Acumulado no mandato</span></label>
+      <label><input type="radio" name="view" value="flow"><span>Em 12 meses</span></label>
+    </fieldset>
+    <fieldset>
+      <legend>Séries</legend>
+      <label><input type="radio" name="preset" value="all" checked><span>Todas</span></label>
+      <label><input type="radio" name="preset" value="long"><span>Com dados desde FHC</span></label>
+    </fieldset>
+  </form>
+
+  <div class="tl-head">
+    <strong>Mandatos</strong>
+    <button type="button" id="select-all">Todos</button>
+    <button type="button" id="select-none">Nenhum</button>
+  </div>
+  <div id="timeline" class="timeline"></div>
+  <div id="panels" class="panels"></div>
+
+  <section id="sobre" class="about">
+    <h2>Notas sobre os dados</h2>
+
+    <h3>O relógio do mandato</h3>
+    <p>Cada mandato ocupa 48 meses. O mês 0 é o dezembro anterior à posse e serve de ponto de partida; o mês 48 é o último dezembro do mandato. Assim, o mês 15 de Bolsonaro (março de 2020) fica na mesma posição que o mês 15 de Lula I (março de 2004). Como o mês 0 de um mandato é o mês 48 do anterior, as linhas se tocam na passagem de um governo para o outro.</p>
+    <p>O mandato de 2015 a 2018 é uma linha só. Ela muda de cor em maio de 2016, quando o Senado afastou Dilma Rousseff e Michel Temer assumiu. Os valores de Temer continuam medidos a partir de dezembro de 2014.</p>
+    <p>O mandato atual ainda está em curso, e sua linha termina no dado mais recente<span id="data-end"></span>. Alguns mandatos não aparecem em todos os painéis porque a série começa depois: a PNAD Contínua começa em 2012, a dívida bruta em 2006 e o IVG-R em 2001.</p>
+
+    <h3>As duas visões</h3>
+    <p><strong>Acumulado no mandato</strong> mostra quanto cada indicador mudou desde o mês 0. Para séries em nível (PIB, renda, preços), a medida é a variação percentual. Para taxas e razões (desemprego, juro, dívida, transações correntes), é a diferença em pontos percentuais (p.p.).</p>
+    <p><strong>Em 12 meses</strong> mostra o ritmo do momento. Para séries em nível, a medida é a variação contra o mesmo mês do ano anterior, ou contra o mesmo trimestre no caso do PIB. Para taxas e razões, é o próprio valor da taxa.</p>
+    <p>Todos os valores são reais. A renda do trabalho já vem deflacionada pelo IBGE; o Ibovespa e o valor de garantia dos imóveis são deflacionados pelo IPCA; o câmbio usa a taxa efetiva real. As variações em 12 meses começam em julho de 1995, para não misturar a hiperinflação anterior ao Plano Real.</p>
+    <p>Desemprego e renda têm sazonalidade: o desemprego sobe todo início de ano, por exemplo. Na visão acumulada, os dois usam a série com ajuste sazonal, para que a comparação com dezembro não reflita apenas a época do ano. Na visão em 12 meses, a renda compara o valor com o mesmo mês do ano anterior; o desemprego mostra a taxa do trimestre móvel. As duas séries ficam sem ajuste sazonal nessa visão. O ajuste usa um padrão sazonal fixo (STL), que retira o mesmo efeito de cada mês em todos os anos.</p>
+    <p>Câmbio e Ibovespa oscilam muito de um mês para o outro. Os dois aparecem como média móvel dos últimos três meses. A média olha só para trás, de modo que um choque nunca aparece antes de acontecer nem passa para o mandato anterior.</p>
+
+
+    <h3>Indicadores e fontes</h3>
+    <table>
+      <thead>
+        <tr><th>Indicador</th><th>O que mede</th><th>Fonte</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>PIB</td><td>Volume do PIB, série trimestral com ajuste sazonal. A variação em 12 meses compara o trimestre com o mesmo trimestre do ano anterior. Cada trimestre aparece no seu último mês.</td><td>IBGE, Contas Nacionais Trimestrais (SGS 22109)</td></tr>
+        <tr><td>Desemprego</td><td>Taxa de desocupação das pessoas de 14 anos ou mais, em trimestre móvel. Com ajuste sazonal na visão acumulada.</td><td>IBGE, PNAD Contínua (SGS 24369)</td></tr>
+        <tr><td>Renda real do trabalho</td><td>Rendimento médio real habitual de todos os trabalhos, em trimestre móvel. Com ajuste sazonal na visão acumulada.</td><td>IBGE, PNAD Contínua (Sidra, tabela 6390)</td></tr>
+        <tr><td>Inflação (IPCA)</td><td>Variação dos preços ao consumidor. O acumulado mostra a inflação composta desde o mês 0.</td><td>IBGE (SGS 433)</td></tr>
+        <tr><td>Juro real</td><td>Juro real ex post: Selic acumulada em 12 meses descontada do IPCA dos mesmos 12 meses. Usa a inflação realizada, não a esperada.</td><td>BCB e IBGE (SGS 4390 e 433)</td></tr>
+        <tr><td>Dívida bruta do governo</td><td>Dívida bruta do governo geral em % do PIB, pela metodologia em vigor desde 2008.</td><td>BCB (SGS 13762)</td></tr>
+        <tr><td>Transações correntes</td><td>Saldo em transações correntes acumulado em 12 meses, em % do PIB. Valores negativos indicam déficit.</td><td>BCB (SGS 23079)</td></tr>
+        <tr><td>Câmbio real</td><td>Taxa de câmbio efetiva real, deflacionada pelo IPCA, contra uma cesta de moedas de parceiros comerciais. Alta significa real mais fraco. Média móvel de três meses.</td><td>BCB (SGS 11752)</td></tr>
+        <tr><td>Ibovespa real</td><td>Média dos fechamentos diários de cada mês, deflacionada pelo IPCA. Média móvel de três meses.</td><td>B3, via Ipeadata</td></tr>
+        <tr><td>Valor de garantia dos imóveis</td><td>IVG-R, índice baseado nas avaliações bancárias de imóveis residenciais financiados, deflacionado pelo IPCA.</td><td>BCB (SGS 21340)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer id="footer"></footer>
+</main>
+<div id="tooltip" class="tooltip"></div>
+
+<script src="mandatos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
