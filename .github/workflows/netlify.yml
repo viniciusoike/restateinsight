@@ -1,7 +1,7 @@
 # Renders the Quarto site and deploys _site/ to Netlify.
 # - push to main  -> production deploy to https://restateinsight.com
 # - pull requests -> deploy preview (pr-<n> alias, PR comment + commit status)
-# Posts rely on the committed _freeze/ cache, so only knitr is needed in CI.
+# Posts rely on the committed _freeze/ cache for their computation.
 name: Render site & deploy to Netlify
 
 on:
@@ -35,14 +35,21 @@ jobs:
         with:
           use-public-rspm: true
 
-      - name: Install knitr
-        run: Rscript -e 'install.packages("knitr", repos = "https://cloud.r-project.org")'
+      - name: Install R dependencies
+        run: Rscript -e 'install.packages(c("knitr", "cli", "fs", "xml2", "yaml"))'
 
       - name: Render site
         run: quarto render
 
+      - name: Check rendered site
+        run: Rscript R/check_site.R
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
       - name: Install Netlify CLI
-        run: npm install -g netlify-cli@latest
+        run: npm install -g netlify-cli@27.23.0
 
       - name: Deploy preview (PR)
         if: github.event_name == 'pull_request'
