@@ -21,7 +21,7 @@
 #   Format  : WebP
 #   Width   : 1200 px  (height is proportional)
 #   Quality : 85 %
-#   SVG     : rasterised at 300 dpi before resizing (preserves crispness)
+#   Source  : PNG (convert SVGs to PNG before running)
 #
 # IMAGE DIRECTORIES SCANNED (each with its own /thumbs/ subfolder)
 #   static/images/posts/<post-slug>/         charts tied to a blog post
@@ -34,9 +34,8 @@ library(stringr)
 library(purrr)
 
 # Config ----
-THUMB_WIDTH   <- 1200L
+THUMB_WIDTH <- 1200L
 THUMB_QUALITY <- 85L
-SVG_DENSITY   <- 300L
 
 IMAGE_ROOTS <- c(
   "static/images/posts",
@@ -47,7 +46,7 @@ IMAGE_ROOTS <- c(
 # Helpers ----
 
 thumb_path <- function(img_path) {
-  dir  <- path_dir(img_path)
+  dir <- path_dir(img_path)
   stem <- path_ext_remove(path_file(img_path))
   path(dir, "thumbs", paste0(stem, ".webp"))
 }
@@ -62,23 +61,21 @@ make_thumb <- function(img_path) {
 
   dir_create(path_dir(out), recurse = TRUE)
 
-  tryCatch({
-    img <- if (str_ends(img_path, "\\.svg")) {
-      image_read_svg(img_path, density = SVG_DENSITY)
-    } else {
-      image_read(img_path)
+  tryCatch(
+    {
+      img <- image_read(img_path)
+
+      img |>
+        image_resize(paste0(THUMB_WIDTH, "x")) |>
+        image_write(out, format = "webp", quality = THUMB_QUALITY)
+
+      sz <- round(file_size(out) / 1024)
+      message(sprintf("  ok  %-55s -> %s  (%d KB)", img_path, out, sz))
+    },
+    error = function(e) {
+      message("  ERROR  ", img_path, "\n         ", conditionMessage(e))
     }
-
-    img |>
-      image_resize(paste0(THUMB_WIDTH, "x")) |>
-      image_write(out, format = "webp", quality = THUMB_QUALITY)
-
-    sz <- round(file_size(out) / 1024)
-    message(sprintf("  ok  %-55s -> %s  (%d KB)", img_path, out, sz))
-
-  }, error = function(e) {
-    message("  ERROR  ", img_path, "\n         ", conditionMessage(e))
-  })
+  )
 }
 
 # Scan ----
@@ -86,23 +83,33 @@ make_thumb <- function(img_path) {
 existing_roots <- IMAGE_ROOTS[dir_exists(IMAGE_ROOTS)]
 
 stopifnot(
-  "No image roots found. Run from the project root." = length(existing_roots) > 0
+  "No image roots found. Run from the project root." = length(existing_roots) >
+    0
 )
 
 all_files <- map(existing_roots, \(root) {
-  dir_ls(root, regexp = "\\.(png|svg)$", recurse = TRUE)
+  dir_ls(root, regexp = "(?i)\\.(png|svg)$", recurse = TRUE, type = "file")
 }) |>
   unlist(use.names = FALSE)
 
 # Drop any files that are themselves inside a thumbs/ dir
 all_files <- all_files[!str_detect(all_files, "/thumbs/")]
+is_svg <- tolower(path_ext(all_files)) == "svg"
+if (any(is_svg)) {
+  cli::cli_warn(
+    "Skipping SVG image{?s} {.path {all_files[is_svg]}}. Convert to PNG for the gallery."
+  )
+}
+all_files <- all_files[!is_svg]
 
-already   <- sum(map_lgl(all_files, \(f) file_exists(thumb_path(f))))
-to_build  <- length(all_files) - already
+already <- sum(map_lgl(all_files, \(f) file_exists(thumb_path(f))))
+to_build <- length(all_files) - already
 
 message(sprintf(
   "Found %d image(s): %d already have thumbnails, %d to generate.\n",
-  length(all_files), already, to_build
+  length(all_files),
+  already,
+  to_build
 ))
 
 # Generate ----

@@ -138,7 +138,7 @@ has changed enough that the copy feels stale.
 - **`freeze: true`** is set in `posts/_metadata.yml`, so post compute outputs are cached under `_freeze/`. Don't delete `_freeze/` casually — re-running every post's code is slow.
   - A project render replays the frozen markdown and never executes, but it also **ignores source edits**: the freeze stores its own copy of the front matter and body.
   - `quarto render <file>` always executes, freeze or not. `quarto render <file> --use-freezer` replays the freeze without executing.
-  - After a front-matter-only edit (title, image, categories, ...), run `Rscript R/bless_freeze.R` (dry run; `--apply` to write), then `quarto render <file> --use-freezer`. Body edits need a real render.
+  - After a presentation-only front matter edit or a URL/path replacement against a current freeze, run `Rscript R/bless_freeze.R` (dry run, `--apply` to write). Other edits require a fresh render.
   - `Rscript R/prune_build_cache.R` removes orphaned `_freeze/` entries and stale `.quarto/` session temp dirs.
   - Migration status and open work: `_notes/migration-plan.md`.
 

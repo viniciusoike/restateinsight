@@ -44,4 +44,4 @@ See [`GALLERY.md`](GALLERY.md) for the chart-gallery workflow and [`CLAUDE.md`](
 
 ## Author
 
-Maintained by Vinicius Oike Reginatto - [GitHub](https://github.com/viniciusoike) | [LinkedIn](https://www.linkedin.com/in/viniciusoike/)
+Maintained by Vinicius Oike Reginatto - [GitHub](https://github.com/viniciusoike) | [LinkedIn](https://www.linkedin.com/in/viniciusoike)
