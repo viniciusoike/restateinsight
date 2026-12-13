@@ -57,14 +57,11 @@ Convert any SVG to a 2400px-wide PNG before registering it in `gallery.json`.
 ## Known inconsistencies (deferred)
 
 These are cosmetic and intentionally **not** fixed yet, because each rename
-forces editing inline references in many `.qmd` files and re-rendering the
-corresponding committed `_site/` pages (a bare `quarto render` is forbidden —
-see root `CLAUDE.md`):
+forces editing inline references in many `.qmd` files and updating the
+`_freeze/` entry of each post (see `R/bless_freeze.R`):
 
 - Mixed casing: `bad_charts`, `ggplot2_tutorial`, `r_tutorial`, `setup_r`,
   `spo_metro` use `snake_case`; post folders and `chart-challenge`,
   `tutorial-showtext` use `kebab-case`. Target is all-kebab.
 - `tutorial-showtext/` is currently unreferenced — verify it isn't tied to a
   draft post before removing.
-
-Revisit alongside the `_site/`-in-git decision.

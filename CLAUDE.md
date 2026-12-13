@@ -15,8 +15,10 @@ Focus: economics, urban analytics, and data visualization (primarily Brazil).
 ```bash
 quarto preview                 # local dev server on port 4200
 quarto render <path/to/file>   # render ONE page only (see warning below)
-quarto publish netlify         # deploy to production
 ```
+
+Pushing to `main` deploys the site: GitHub Actions renders it and publishes to
+Netlify. Pull requests get a preview link.
 
 > **Never run a bare `quarto render`.** It rebuilds all ~165 documents from
 > scratch (minutes long). Always scope renders to the file(s) you changed:

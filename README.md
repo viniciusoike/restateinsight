@@ -27,8 +27,9 @@ Requires [Quarto](https://quarto.org) and R (with the tidyverse and the packages
 ```bash
 quarto preview          # local dev server on port 4200
 quarto render           # full static build → _site/
-quarto publish netlify  # deploy to production
 ```
+
+Pushing to `main` deploys the site: GitHub Actions renders it and publishes to Netlify. Pull requests get a preview link.
 
 Post computations are cached under `_freeze/`, so a render reuses prior results instead of re-running every post. To force a single post to re-execute, delete only its subdirectory under `_freeze/`.
 

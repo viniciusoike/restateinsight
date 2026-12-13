@@ -145,8 +145,9 @@ and copied here as static files.
 4. Render the post and `gallery.qmd` with separate `quarto render` calls.
    Rendering both in one call wrote the post's title into `gallery.html`.
    Rendering a single post also rebuilds `archive.html`, `blog.html` and
-   `blog.xml` from a partial index, which drops older entries. Check
-   `git diff --stat _site/` before committing.
+   `blog.xml` from a partial index, which drops older entries from your local
+   `_site/`. Production keeps them, because GitHub Actions renders every page.
+   Check the listing on the pull request's preview link.
 
 ## Updating an existing entry
 

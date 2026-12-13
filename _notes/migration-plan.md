@@ -124,7 +124,7 @@ YAML.
 
 ## Open decisions
 
-1. Keep `_site/` in git, or build on Netlify? Dropping it shrinks the working
-   tree but not `.git/` without a history rewrite.
+1. Decided on 2026-12-13: `_site/` left git, and GitHub Actions renders and
+   deploys the site. `.git/` keeps its size without a history rewrite.
 2. Accept the unreproducible posts as `archive`, or restore their inputs?
 3. Phase 3 scope: all network posts, or only those worth re-running?
