@@ -270,6 +270,12 @@ for (svg in frozen_svgs[is_above]) {
   cli_alert_success("{.path {webp}} ({file_size(webp)})")
 }
 
+if (any(is_above)) {
+  cli_alert_info(
+    "{.path _freeze/} is in {.file .gitignore}: stage the WebP files with {.code git add -f}."
+  )
+}
+
 cli_h1("Leaflet coordinates")
 for (widget in find_widget_files()) {
   text <- read_text(widget)
