@@ -41,6 +41,22 @@ jobs:
       - name: Render site
         run: quarto render
 
+      # Lossless. Runs here rather than on the committed files because
+      # rewriting every PNG would add ~190 MB to the git history.
+      - name: Compress PNGs
+        env:
+          VERSION: 10.2.1
+          SHA256: 1813750ef592c5350ca79c88f98b2c0876d05c826dc7156245256d4255c1ad17
+        run: |
+          name="oxipng-$VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$RUNNER_TEMP/oxipng.tar.gz" \
+            "https://github.com/oxipng/oxipng/releases/download/v$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/oxipng.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/oxipng.tar.gz" -C "$RUNNER_TEMP"
+          du -sh _site
+          "$RUNNER_TEMP/$name/oxipng" --recursive --opt 1 --strip safe --quiet _site
+          du -sh _site
+
       - name: Check rendered site
         run: Rscript R/check_site.R
 
