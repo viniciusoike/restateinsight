@@ -1,0 +1,282 @@
+# Figure Optimization Script ----
+#
+# PURPOSE
+#   Shrinks the heavy files that posts publish, with no visible change:
+#   1. SVGs: svgo rounds path coordinates to 2 decimals of a pixel. Covers
+#      frozen figures and the images under static/images/ and posts/ that a
+#      post mentions.
+#   2. Frozen SVGs still above 1 MB compressed (choropleths with thousands of
+#      polygons): replaced by a lossless WebP at twice the size the page
+#      shows, and the frozen markdown points to the new file. A larger image
+#      looks worse: the borders between polygons of the same color are seams
+#      one pixel wide, which fade when the browser shrinks the image.
+#   3. Leaflet maps: polygon coordinates keep 5 decimals (about 1 m).
+#
+#   Rendering a post with execution writes the original figures again, so run
+#   this script after adding or re-executing a post with maps. Files already
+#   optimized are skipped. PNGs are compressed in CI (see netlify.yml), which
+#   keeps rewritten binaries out of the git history.
+#
+# REQUIREMENTS
+#   brew install svgo librsvg webp
+#
+# USAGE
+#   Rscript R/optimize_figures.R                     # dry run
+#   Rscript R/optimize_figures.R --apply             # write changes
+#   Rscript R/optimize_figures.R --apply --webp-above 0.5   # limit in MB
+#
+#   Run from the project root. Undo with `git restore _freeze static posts`.
+
+library(cli)
+library(fs)
+
+# Config ----------------------------------------------------------------------
+
+FREEZE_ROOT <- "_freeze"
+SVG_MIN_BYTES <- 100 * 1024
+SVG_PRECISION <- 2L
+WEBP_ABOVE_MB <- 1
+# Twice the box that posts give to large maps: the 800 px text column by
+# height=900px
+WEBP_MAX_WIDTH <- 1600L
+WEBP_MAX_HEIGHT <- 1800L
+COORDINATE_DECIMALS <- 5L
+
+# Leaflet polygons: "lng":[...] and "lat":[...], with the quotes escaped when
+# the widget sits inside the freeze JSON
+COORDINATE_PATTERN <- r"{\\?"(?:lng|lat)\\?":\[[^\]]*\]}"
+
+# Helpers ---------------------------------------------------------------------
+
+read_text <- function(path) {
+  text <- rawToChar(readBin(path, "raw", file_size(path)))
+  Encoding(text) <- "UTF-8"
+
+  return(text)
+}
+
+write_text <- function(text, path) {
+  writeBin(charToRaw(text), path)
+
+  return(invisible(path))
+}
+
+run_tool <- function(tool, args) {
+  # Node needs extra heap for the largest maps
+  status <- system2(
+    tool,
+    args,
+    stdout = FALSE,
+    stderr = FALSE,
+    env = "NODE_OPTIONS=--max-old-space-size=8192"
+  )
+  if (status != 0) {
+    cli_abort("{.code {tool}} failed with status {status}.")
+  }
+
+  return(invisible(NULL))
+}
+
+compressed_mb <- function(path) {
+  content <- readBin(path, "raw", file_size(path))
+
+  return(length(memCompress(content, "gzip")) / 1e6)
+}
+
+# svgo drops the XML prolog that cairo and svglite write
+has_prolog <- function(path) {
+  return(identical(rawToChar(readBin(path, "raw", 5)), "<?xml"))
+}
+
+# SVG -------------------------------------------------------------------------
+
+find_frozen_svgs <- function() {
+  return(as.character(dir_ls(
+    FREEZE_ROOT,
+    recurse = TRUE,
+    type = "file",
+    regexp = "/figure-html/[^/]+\\.svg$"
+  )))
+}
+
+# Images outside the freeze, restricted to those a post mentions by name
+find_source_svgs <- function() {
+  svgs <- as.character(dir_ls(
+    c("static/images", "posts"),
+    recurse = TRUE,
+    type = "file",
+    glob = "*.svg"
+  ))
+  posts <- dir_ls("posts", recurse = TRUE, type = "file", glob = "*.qmd")
+  post_text <- vapply(posts, read_text, character(1))
+  is_mentioned <- vapply(
+    path_file(svgs),
+    function(name) any(grepl(paste0("/", name), post_text, fixed = TRUE)),
+    logical(1)
+  )
+
+  return(svgs[is_mentioned])
+}
+
+needs_svgo <- function(svgs) {
+  is_heavy <- file_size(svgs) >= SVG_MIN_BYTES
+
+  return(is_heavy & vapply(svgs, has_prolog, logical(1)))
+}
+
+minify_svg <- function(svg) {
+  tmp <- file_temp(ext = "svg")
+  on.exit(if (file_exists(tmp)) file_delete(tmp))
+  run_tool(
+    "svgo",
+    c(
+      "--precision",
+      SVG_PRECISION,
+      "--multipass",
+      "--quiet",
+      "--input",
+      shQuote(path_abs(svg)),
+      "--output",
+      shQuote(tmp)
+    )
+  )
+  if (file_size(tmp) < file_size(svg)) {
+    file_copy(tmp, svg, overwrite = TRUE)
+  }
+
+  return(invisible(svg))
+}
+
+# WebP ------------------------------------------------------------------------
+
+svg_to_webp <- function(svg, webp) {
+  png <- file_temp(ext = "png")
+  on.exit(if (file_exists(png)) file_delete(png))
+  run_tool(
+    "rsvg-convert",
+    c(
+      "--keep-aspect-ratio",
+      "--width",
+      WEBP_MAX_WIDTH,
+      "--height",
+      WEBP_MAX_HEIGHT,
+      shQuote(svg),
+      "--output",
+      shQuote(png)
+    )
+  )
+  run_tool(
+    "cwebp",
+    c("-quiet", "-lossless", "-z", 9, shQuote(png), "-o", shQuote(webp))
+  )
+
+  return(invisible(webp))
+}
+
+# Replaces a frozen SVG by a WebP and points the frozen markdown to it
+convert_frozen_svg <- function(svg) {
+  webp <- path_ext_set(svg, "webp")
+  results <- path(path_dir(path_dir(svg)), "execute-results/html.json")
+  old_ref <- path("figure-html", path_file(svg))
+  new_ref <- path("figure-html", path_file(webp))
+  frozen <- read_text(results)
+  if (!grepl(old_ref, frozen, fixed = TRUE)) {
+    cli_abort("{.path {results}} does not mention {.path {old_ref}}.")
+  }
+
+  svg_to_webp(svg, webp)
+  write_text(gsub(old_ref, new_ref, frozen, fixed = TRUE), results)
+  file_delete(svg)
+
+  return(invisible(webp))
+}
+
+# Leaflet ---------------------------------------------------------------------
+
+trim_coordinates <- function(text) {
+  matches <- gregexpr(COORDINATE_PATTERN, text, perl = TRUE)
+  extra_decimals <- sprintf("(\\.\\d{%d})\\d+", COORDINATE_DECIMALS)
+  regmatches(text, matches) <- lapply(
+    regmatches(text, matches),
+    function(x) gsub(extra_decimals, "\\1", x, perl = TRUE)
+  )
+
+  return(text)
+}
+
+# Frozen markdown embeds most widgets; some posts save them as HTML files
+find_widget_files <- function() {
+  return(as.character(dir_ls(
+    FREEZE_ROOT,
+    recurse = TRUE,
+    type = "file",
+    regexp = "/execute-results/html\\.json$|/widgets/[^/]+\\.html$"
+  )))
+}
+
+# Scan ------------------------------------------------------------------------
+
+if (!file_exists("_quarto.yml") || !dir_exists(FREEZE_ROOT)) {
+  cli_abort(
+    "Run this script from the project root (where {.file _quarto.yml} is)."
+  )
+}
+tools <- c("svgo", "rsvg-convert", "cwebp")
+missing_tools <- tools[!nzchar(Sys.which(tools))]
+if (length(missing_tools) > 0) {
+  cli_abort(c(
+    "Missing command-line tool{?s}: {.code {missing_tools}}.",
+    "i" = "Install with {.code brew install svgo librsvg webp}."
+  ))
+}
+
+args <- commandArgs(trailingOnly = TRUE)
+apply_changes <- "--apply" %in% args
+webp_above <- if ("--webp-above" %in% args) {
+  suppressWarnings(as.numeric(args[match("--webp-above", args) + 1]))
+} else {
+  WEBP_ABOVE_MB
+}
+if (is.na(webp_above)) {
+  cli_abort("{.code --webp-above} needs a size in MB.")
+}
+
+svgs <- c(find_frozen_svgs(), find_source_svgs())
+svgs <- svgs[needs_svgo(svgs)]
+svg_bytes <- file_size(svgs)
+
+cli_h1("SVGs to minify")
+cli_ul(paste0(svgs, " (", format(svg_bytes), ")"))
+cli_text("{length(svgs)} file{?s}, {sum(svg_bytes)}.")
+
+if (!apply_changes) {
+  cli_rule()
+  cli_alert_info("Dry run. Re-run with {.code --apply} to write changes.")
+  quit(save = "no")
+}
+
+# Write -----------------------------------------------------------------------
+
+for (svg in cli_progress_along(svgs, name = "Minifying SVGs")) {
+  minify_svg(svgs[[svg]])
+}
+cli_alert_success("SVGs: {sum(svg_bytes)} to {sum(file_size(svgs))}.")
+
+cli_h1("SVGs replaced by WebP")
+frozen_svgs <- find_frozen_svgs()
+is_above <- vapply(frozen_svgs, compressed_mb, numeric(1)) > webp_above
+for (svg in frozen_svgs[is_above]) {
+  webp <- convert_frozen_svg(svg)
+  cli_alert_success("{.path {webp}} ({file_size(webp)})")
+}
+
+cli_h1("Leaflet coordinates")
+for (widget in find_widget_files()) {
+  text <- read_text(widget)
+  trimmed <- trim_coordinates(text)
+  if (!identical(text, trimmed)) {
+    before <- file_size(widget)
+    write_text(trimmed, widget)
+    cli_alert_success("{.path {widget}}: {before} to {file_size(widget)}")
+  }
+}
