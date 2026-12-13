@@ -159,3 +159,48 @@ test_that("figure folders published for a draft are reported", {
     "posts/draft/index_files"
   )
 })
+
+test_that("CARTO tile layers without a key are reported", {
+  fx <- make_fixture()
+  write_file(
+    fx$site,
+    "posts/ok/map.html",
+    c(
+      "<script type='application/json'>",
+      '{"x":{"calls":[{"method":"addProviderTiles","args":["CartoDB.Positron",null,null,{}]}]}}',
+      "</script>"
+    )
+  )
+  write_file(
+    fx$site,
+    "posts/ok/keyed.html",
+    c(
+      "<script type='application/json'>",
+      '{"x":{"calls":[{"method":"addTiles","args":["https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=k",null,null,{}]}]}}',
+      "</script>"
+    )
+  )
+  expect_equal(check_unkeyed_carto(fx$site), "posts/ok/map.html")
+})
+
+test_that("CARTO keys are read from anywhere in the query string", {
+  fx <- make_fixture()
+  tile_page <- function(rel, query) {
+    write_file(
+      fx$site,
+      rel,
+      c(
+        "<script type='application/json'>",
+        paste0(
+          '{"x":{"calls":[{"method":"addTiles","args":["https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+          query,
+          '",null,null,{}]}]}}'
+        ),
+        "</script>"
+      )
+    )
+  }
+  tile_page("posts/ok/empty-key.html", "?key=")
+  tile_page("posts/ok/later-key.html", "?lang=pt&key=k")
+  expect_equal(check_unkeyed_carto(fx$site), "posts/ok/empty-key.html")
+})

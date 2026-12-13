@@ -182,6 +182,28 @@ test_that("a presentation-only front matter edit preserves the frozen body", {
   expect_identical(jsonlite::read_json(fixture_freeze), expected)
 })
 
+test_that("a language override reaches the freeze without changing its body", {
+  make_freeze_fixture()
+  expected <- jsonlite::read_json(fixture_freeze)
+  writeLines(
+    c("---", "title: Example", "lang: en", "---", fixture_body),
+    fixture_source
+  )
+
+  expect_match(
+    paste(bless_fixture("--apply"), collapse = " "),
+    "Blessed 1 post"
+  )
+  expected$hash <- unname(tools::md5sum(fixture_source))
+  expected$result$markdown <- sub(
+    "title: Example",
+    "title: Example\nlang: en",
+    expected$result$markdown,
+    fixed = TRUE
+  )
+  expect_identical(jsonlite::read_json(fixture_freeze), expected)
+})
+
 test_that("path edits inside executed chunks are refused", {
   make_freeze_fixture()
   # Re-create the fixture with an executed chunk, then edit its path
