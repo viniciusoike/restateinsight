@@ -204,3 +204,103 @@ test_that("CARTO keys are read from anywhere in the query string", {
   tile_page("posts/ok/later-key.html", "?lang=pt&key=k")
   expect_equal(check_unkeyed_carto(fx$site), "posts/ok/empty-key.html")
 })
+
+meta_page <- function(
+  description = "Text",
+  image = "/static/cover.png",
+  twitter = image
+) {
+  c(
+    "<html><head>",
+    if (!is.null(description)) {
+      paste0("<meta name='description' content='", description, "'>")
+    },
+    paste0(
+      "<meta property='og:image' content='https://restateinsight.com",
+      image,
+      "'>"
+    ),
+    paste0(
+      "<meta name='twitter:image' content='https://restateinsight.com",
+      twitter,
+      "'>"
+    ),
+    "</head><body></body></html>"
+  )
+}
+
+test_that("pages without a search description are reported, drafts are not", {
+  fx <- make_fixture()
+  write_file(fx$site, "posts/ok/index.html", meta_page(description = NULL))
+  write_file(fx$root, "about.qmd", c("---", "title: about", "---"))
+  write_file(fx$site, "about.html", meta_page())
+  problems <- check_page_meta(fx$site, fx$root)
+  expect_equal(problems$page, "posts/ok/index.html")
+  expect_match(problems$problem, "description")
+})
+
+test_that("a post whose cover is not its social preview is reported", {
+  fx <- make_fixture()
+  cover <- function(image) {
+    c("---", "title: ok", paste0("image: ", image), "---")
+  }
+  write_file(
+    fx$site,
+    "posts/ok/index.html",
+    meta_page(image = "/static/profile.jpg")
+  )
+  write_file(fx$root, "posts/ok/index.qmd", cover("/static/cover.png"))
+  expect_match(check_page_meta(fx$site, fx$root)$problem, "cover")
+
+  write_file(fx$site, "posts/ok/index.html", meta_page())
+  expect_equal(nrow(check_page_meta(fx$site, fx$root)), 0)
+})
+
+test_that("an SVG social preview is reported", {
+  fx <- make_fixture()
+  write_file(
+    fx$root,
+    "posts/ok/index.qmd",
+    c("---", "title: ok", "image: /static/cover.svg", "---")
+  )
+  write_file(
+    fx$site,
+    "posts/ok/index.html",
+    meta_page(image = "/static/cover.svg")
+  )
+  expect_match(check_page_meta(fx$site, fx$root)$problem, "SVG")
+})
+
+test_that("the cover is compared by its full path, in both preview tags", {
+  fx <- make_fixture()
+  page <- "posts/ok/index.html"
+  write_file(
+    fx$root,
+    "posts/ok/index.qmd",
+    c("---", "title: ok", "image: images/cover.png", "---")
+  )
+  own_cover <- "/posts/ok/images/cover.png"
+
+  write_file(fx$site, page, meta_page(image = own_cover))
+  expect_equal(nrow(check_page_meta(fx$site, fx$root)), 0)
+
+  write_file(fx$site, page, meta_page(image = "/static/cover.png"))
+  expect_match(check_page_meta(fx$site, fx$root)$problem, "cover")
+
+  write_file(
+    fx$site,
+    page,
+    meta_page(image = own_cover, twitter = "/static/profile.jpg")
+  )
+  expect_match(check_page_meta(fx$site, fx$root)$problem, "cover")
+})
+
+test_that("an SVG preview with a query string is reported", {
+  fx <- make_fixture()
+  write_file(
+    fx$site,
+    "posts/ok/index.html",
+    meta_page(image = "/static/cover.svg?v=5")
+  )
+  expect_match(check_page_meta(fx$site, fx$root)$problem, "SVG")
+})

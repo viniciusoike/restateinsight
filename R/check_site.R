@@ -8,6 +8,8 @@
 #   - draft posts listed in sitemap.xml, search.json, listings.json or the
 #     RSS feed, and non-HTML artifacts (PDF, PNG, ...) published next to a
 #     draft;
+#   - pages without a description, and posts whose cover does not reach their
+#     social media preview;
 #   - referenced assets above 5 MB (warning only).
 #
 #   HTML pages and the RSS feed (blog.xml) item bodies are both scanned.
@@ -198,25 +200,32 @@ check_large_assets <- function(refs, limit = LARGE_ASSET_BYTES) {
   )
 }
 
-#' Source files whose front matter has `draft: true`.
-find_drafts <- function(source_dir) {
+#' Source files of the site, skipping `_`-prefixed and tool folders.
+list_sources <- function(source_dir) {
   qmds <- dir_ls(source_dir, recurse = TRUE, glob = "*.qmd", type = "file")
   rel <- path_rel(qmds, source_dir)
-  qmds <- qmds[!grepl("(^|/)(_[^/]*|\\.quarto|renv)/", rel)]
+  qmds[!grepl("(^|/)(_[^/]*|\\.quarto|renv)/", rel)]
+}
+
+#' Front matter of a source file as a list, or NULL when it has none.
+read_front_matter <- function(file) {
+  lines <- readLines(file, warn = FALSE, encoding = "UTF-8")
+  ends <- which(lines == "---")
+  if (length(ends) < 2 || ends[[1]] != 1) {
+    return(NULL)
+  }
+  tryCatch(
+    yaml::yaml.load(paste(lines[2:(ends[[2]] - 1)], collapse = "\n")),
+    error = function(e) NULL
+  )
+}
+
+#' Source files whose front matter has `draft: true`.
+find_drafts <- function(source_dir) {
+  qmds <- list_sources(source_dir)
   is_draft <- vapply(
     qmds,
-    function(f) {
-      lines <- readLines(f, warn = FALSE, encoding = "UTF-8")
-      ends <- which(lines == "---")
-      if (length(ends) < 2 || ends[[1]] != 1) {
-        return(FALSE)
-      }
-      meta <- tryCatch(
-        yaml::yaml.load(paste(lines[2:(ends[[2]] - 1)], collapse = "\n")),
-        error = function(e) NULL
-      )
-      isTRUE(meta$draft)
-    },
+    function(f) isTRUE(read_front_matter(f)$draft),
     logical(1)
   )
   as.character(path_rel(qmds[is_draft], source_dir))
@@ -289,6 +298,71 @@ check_draft_leaks <- function(site, source_dir) {
   }
 }
 
+#' Where an image of `page` lives: a file path inside the site, or the URL
+#' without its query for an external image.
+image_location <- function(url, page, site) {
+  if (is_internal(url)) {
+    as.character(resolve_ref(url, path(site, page), site))
+  } else {
+    sub("[?#].*$", "", url)
+  }
+}
+
+#' Published pages without the text and image that search engines and social
+#' media show: no description, a post cover that is not the social preview, or
+#' an SVG preview (LinkedIn and X show none).
+check_page_meta <- function(site, source_dir) {
+  sources <- list_sources(source_dir)
+  sources <- sources[
+    !path_rel(sources, source_dir) %in% c(find_drafts(source_dir), "404.qmd")
+  ]
+  pages <- path_ext_set(path_rel(sources, source_dir), "html")
+  published <- file_exists(path(site, pages))
+
+  rows <- Map(
+    function(source, page) {
+      doc <- read_html(path(site, page))
+      if (!inherits(doc, "xml_node")) {
+        return(NULL)
+      }
+      description <- xml_find_first(
+        doc,
+        "//meta[@name='description'][normalize-space(@content) != '']"
+      )
+      previews <- xml_attr(
+        xml_find_all(
+          doc,
+          "//meta[@property='og:image' or @name='twitter:image']"
+        ),
+        "content"
+      )
+      previews <- vapply(previews, image_location, "", page, site)
+      cover <- read_front_matter(source)$image
+      problem <- c(
+        if (inherits(description, "xml_missing")) "no description",
+        if (
+          !is.null(cover) &&
+            !identical(unique(previews), image_location(cover, page, site))
+        ) {
+          "the cover is not the social preview"
+        },
+        if (any(tolower(path_ext(previews)) == "svg")) {
+          "the social preview is an SVG"
+        }
+      )
+      if (length(problem) > 0) data.frame(page = page, problem = problem)
+    },
+    sources[published],
+    as.character(pages[published])
+  )
+  out <- do.call(rbind, unname(rows))
+  if (is.null(out)) {
+    data.frame(page = character(), problem = character())
+  } else {
+    out
+  }
+}
+
 #' Pages that request CARTO tiles without an API key. CARTO serves only a
 #' watermark to keyless raster requests, e.g. after a post that still calls
 #' addProviderTiles("CartoDB...") is re-rendered (use R/carto_tiles.R).
@@ -350,6 +424,7 @@ check_site <- function(site = "_site", source_dir = ".") {
     nested = data.frame(dir = check_nested_build_dirs(site)),
     drafts = check_draft_leaks(site, source_dir),
     carto = data.frame(page = check_unkeyed_carto(site)),
+    meta = check_page_meta(site, source_dir),
     large = check_large_assets(refs)
   )
 
@@ -370,6 +445,13 @@ check_site <- function(site = "_site", source_dir = ".") {
   report_rows(results$carto, "CARTO tiles without an API key", function(r) {
     r$page
   })
+  report_rows(
+    results$meta,
+    "Page descriptions and social previews",
+    function(r) {
+      paste0(r$page, ": ", r$problem)
+    }
+  )
   if (nrow(results$large) > 0) {
     cli_alert_warning("Referenced assets over 5 MB: {nrow(results$large)}")
     for (i in seq_len(nrow(results$large))) {
@@ -380,7 +462,7 @@ check_site <- function(site = "_site", source_dir = ".") {
   }
 
   n_errors <- sum(vapply(
-    results[c("broken", "build_paths", "nested", "drafts", "carto")],
+    results[c("broken", "build_paths", "nested", "drafts", "carto", "meta")],
     nrow,
     0L
   ))
