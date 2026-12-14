@@ -47,6 +47,11 @@ Thumbnails live at `<image-dir>/thumbs/<stem>.webp`. Requires ImageMagick (`brew
 
 Create `posts/<category>/<YYYY-MM-slug>/index.qmd`. The `_metadata.yml` in `posts/` sets shared defaults.
 
+Every post needs a `description:`, and a cover in `image:` must be a PNG or JPG:
+social media show no SVG previews. `R/check_site.R` fails the deploy otherwise.
+Site pages outside `posts/` use `description-meta:`, which search engines read
+but the page does not show.
+
 ## Gotchas
 
 - **`_quarto.yml` controls the entire website.** Edit with extreme care — a bad change here can break every page. Test with `quarto preview` before committing.

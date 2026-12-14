@@ -90,6 +90,11 @@ before registering it.
 
 Create `posts/<category>/<YYYY-MM-slug>/index.qmd`. The `_metadata.yml` in `posts/` sets shared defaults.
 
+Every post needs a `description:`, and a cover in `image:` must be a PNG or JPG:
+social media show no SVG previews. `R/check_site.R` fails the deploy otherwise.
+Site pages outside `posts/` use `description-meta:`, which search engines read
+but the page does not show.
+
 Keep pages light after rendering a new or re-executed post:
 
 1. `Rscript R/optimize_figures.R --apply` — minifies heavy SVGs, turns the
