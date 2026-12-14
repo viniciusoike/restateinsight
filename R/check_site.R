@@ -298,6 +298,16 @@ check_draft_leaks <- function(site, source_dir) {
   }
 }
 
+#' Where an image of `page` lives: a file path inside the site, or the URL
+#' without its query for an external image.
+image_location <- function(url, page, site) {
+  if (is_internal(url)) {
+    as.character(resolve_ref(url, path(site, page), site))
+  } else {
+    sub("[?#].*$", "", url)
+  }
+}
+
 #' Published pages without the text and image that search engines and social
 #' media show: no description, a post cover that is not the social preview, or
 #' an SVG preview (LinkedIn and X show none).
@@ -319,17 +329,24 @@ check_page_meta <- function(site, source_dir) {
         doc,
         "//meta[@name='description'][normalize-space(@content) != '']"
       )
-      preview <- path_file(xml_attr(
-        xml_find_first(doc, "//meta[@property='og:image']"),
+      previews <- xml_attr(
+        xml_find_all(
+          doc,
+          "//meta[@property='og:image' or @name='twitter:image']"
+        ),
         "content"
-      ))
+      )
+      previews <- vapply(previews, image_location, "", page, site)
       cover <- read_front_matter(source)$image
       problem <- c(
         if (inherits(description, "xml_missing")) "no description",
-        if (!is.null(cover) && !identical(path_file(cover), preview)) {
+        if (
+          !is.null(cover) &&
+            !identical(unique(previews), image_location(cover, page, site))
+        ) {
           "the cover is not the social preview"
         },
-        if (tolower(path_ext(preview)) %in% "svg") {
+        if (any(tolower(path_ext(previews)) == "svg")) {
           "the social preview is an SVG"
         }
       )
