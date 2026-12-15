@@ -10,6 +10,14 @@ execute:
   echo: false
 ---
 
+::: {.callout-note title="Correção (dezembro de 2026)"}
+- A tabela do modelo de correção de erros mostra os coeficientes de ajustamento anunciados no texto. Antes, mostrava os vetores de cointegração.
+- O título e o subtítulo do primeiro gráfico de comparação descrevem o que ele mostra, os três índices imobiliários com base na média de 2019.
+- A tabela anual marca como incompletos o primeiro ano do FipeZap (2008) e do IGMI-R (2014), que têm 11 meses de variação.
+- O texto sobre a divergência a partir de 2021 cita a alta de cada índice. Antes, dizia que o IVG-R ficou estagnado.
+- Gráficos e tabelas foram refeitos com os dados atuais das fontes, mantido o recorte até dezembro de 2023.
+:::
+
 ```{r setup}
 knitr::opts_chunk$set(
   fig.align = "center",
@@ -60,13 +68,24 @@ theme_vini <- theme_minimal(base_family = "Lato", base_size = 11) +
 ```
 
 ```{r import rppi-sale}
-sale <- get_rppi(stack = TRUE, cached = TRUE)
+sale <- get_dataset("rppi", "sale", quiet = TRUE)
 sale <- subset(sale, date <= as.Date("2023-12-31"))
 ```
 
 ```{r import-price-series}
-ipca = get_series(433, start_date = as.Date("2000-01-01"), as = "ts")
-incc = get_series(192, start_date = as.Date("2000-12-01"), as = "ts")
+# Monthly BCB series as ts, starting at the first available month
+get_series_ts <- function(code, start_date) {
+  x <- get_series(code, start_date = start_date)
+  first_date <- min(x$date)
+  ts(
+    x[[2]],
+    start = c(lubridate::year(first_date), lubridate::month(first_date)),
+    frequency = 12
+  )
+}
+
+ipca = get_series_ts(433, start_date = as.Date("2000-01-01"))
+incc = get_series_ts(192, start_date = as.Date("2000-12-01"))
 
 mts <- ts.intersect(ipca, incc, dframe = TRUE)
 tbl_prices <- tibble(date = zoo::as.Date.ts(incc), mts)
@@ -118,6 +137,17 @@ rppi_comp <- rppi_sale |>
   select(source, date, index) |>
   left_join(base, by = "source") |>
   mutate(new_index = index / base_index * 100)
+
+# Growth between Dec/2020 and Dec/2023, quoted in the text
+chg_2021_2023 <- rppi_sale |>
+  filter(date %in% as.Date(c("2020-12-01", "2023-12-01"))) |>
+  arrange(date) |>
+  summarise(chg = (last(index) / first(index) - 1) * 100, .by = "source")
+
+fmt_chg <- function(name) {
+  x <- chg_2021_2023$chg[chg_2021_2023$source == name]
+  format(round(x, 1), nsmall = 1, decimal.mark = ",")
+}
 ```
 
 ```{r}
@@ -157,9 +187,9 @@ p_rppi_comp <- ggplot(rppi_comp, aes(date, new_index, color = source)) +
     values = colors[c(1:3)]
   ) +
   labs(
-    title = "Inflação supera valorização imobiliária nos últimos dez anos",
+    title = "Índices de Preços Imobiliários no Brasil (2019 = 100)",
     subtitle = str_wrap(
-      "Comaparação de índices de preços imobiliários e inflação geral. Todos índices normalizados para jan/2014.",
+      "Comparação de índices de preços imobiliários no Brasil. Todos os índices normalizados pela média de 2019.",
       111
     ),
     x = NULL,
@@ -380,7 +410,7 @@ O preço de bens heterogêneos reflete diferenças de qualidade. No caso de imó
 
 Para entender como isto dificulta a estimação de um índice considere o caso de um imóvel abandonado que passa por uma significativa reforma. Naturalmente, o preço de venda deste imóvel aumenta várias vezes. Um índice de preços que identifica isto como um movimento dos preços em geral será enviesado.
 
-Uma maneira de contornar isto é usando a modelagem hedônica. A modelagem ou precificação hedônica decompõe o preço de um imóvel em função de duas características observáveis. Assim, atribui-se um "preço" para cada uma das características do imóvel. Isto permite que se atribua corretamente qual parte do movimento dos preços é, de fato, um movimento de mercado.
+Uma maneira de contornar isto é usando a modelagem hedônica. A modelagem ou precificação hedônica decompõe o preço de um imóvel em função de suas características observáveis. Assim, atribui-se um "preço" para cada uma das características do imóvel. Isto permite que se atribua corretamente qual parte do movimento dos preços é, de fato, um movimento de mercado.
 
 ### Imóveis não transacionam com frequência
 
@@ -474,12 +504,20 @@ gt(tab_rppi) |>
   gt::cols_label(year = "Ano") |>
   fmt_number(2:6, decimals = 2) |>
   sub_missing() |>
+  tab_footnote(
+    footnote = "Ano incompleto: variação acumulada de fevereiro a dezembro (11 meses).",
+    locations = list(
+      cells_body(columns = "FipeZap", rows = year == 2008),
+      cells_body(columns = "IGMI-R", rows = year == 2014)
+    ),
+    placement = "right"
+  ) |>
   gt_theme_538()
 ```
 
 ### Gráficos
 
-Para fazer uma comparação visual entre as séries é preciso definir um período comum para servir de base. No gráfico abaixo, ajusto as três séries em torno de seus valores médios em 2019. Vê-se como o comportamento das séries é muito similar nas séries históricas. Há uma divergência - cada vez maior - a partir de 2021 no período da pandemia. O IGMI-R registra um aumento significativo dos preços enquanto o IVG-R fica estagnado. Já o FipeZap registra uma alta muito mais tímida do que o IGMI-R.
+Para fazer uma comparação visual entre as séries é preciso definir um período comum para servir de base. No gráfico abaixo, ajusto as três séries em torno de seus valores médios em 2019. Vê-se como o comportamento das séries é muito similar nas séries históricas. Há uma divergência - cada vez maior - a partir de 2021 no período da pandemia. Entre dezembro de 2020 e dezembro de 2023, o IGMI-R sobe `r fmt_chg("IGMI-R")`%, enquanto o IVG-R sobe `r fmt_chg("IVG-R")`%. Já o FipeZap sobe `r fmt_chg("FipeZap")`%, uma alta muito mais tímida do que a do IGMI-R.
 
 ```{r}
 p_rppi_comp
@@ -514,10 +552,14 @@ ggAcf(sdd) + theme_vini
 Mais a título de curiosidade reporta-se as estimativas dos coeficientes dos termos de ajustamento do modelo de correção de erros, normalizadas segundo a série do IGMI.
 
 ```{r}
+# Adjustment coefficients (alpha): rows ect1/ect2 of the VECM regressions,
+# one column per equation, in the order of the variables in ts_rppi
+alpha <- t(coef(vecm$rlm)[c("ect1", "ect2"), ])
+
 tab = tibble(
-  variable = rownames(vecm$beta),
-  ect1 = vecm$beta[, 1],
-  ect2 = vecm$beta[, 2]
+  variable = colnames(ts_rppi),
+  ect1 = alpha[, "ect1"],
+  ect2 = alpha[, "ect2"]
   )
 
 gt(tab, rowname_col = "variable") %>%
