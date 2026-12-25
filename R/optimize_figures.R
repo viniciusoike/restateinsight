@@ -286,7 +286,7 @@ for (svg in frozen_svgs[is_above]) {
 
 if (any(is_above)) {
   cli_alert_info(
-    "{.path _freeze/} is in {.file .gitignore}: stage the WebP files with {.code git add -f}."
+    "Commit the new WebP files in {.path _freeze/}: CI renders the site from them."
   )
 }
 
