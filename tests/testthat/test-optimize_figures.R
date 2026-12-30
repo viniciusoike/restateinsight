@@ -69,6 +69,8 @@ make_png <- function(path, color = "steelblue") {
       "-profile",
       shQuote(icc_profile),
       "-define png:compression-level=0",
+      # Without timestamps, equal arguments give equal files
+      "-define png:exclude-chunks=date,time",
       shQuote(path)
     )
   )
@@ -204,7 +206,7 @@ test_that("uncommitted PNGs shrink without a visible change", {
   new <- "_freeze/posts/cat/a/index/figure-html/preço 1.png"
   staged <- "static/images/posts/a/staged.png"
   edited <- "static/images/posts/a/committed.png"
-  make_png(new)
+  make_png(new, "orchid")
   make_png(staged, "tomato")
   git("add", staged)
   make_png(edited, "gold")
@@ -238,7 +240,7 @@ test_that("a dry run lists uncommitted PNGs and changes nothing", {
   skip_without_tools()
   make_figure_fixture()
   new <- "static/images/posts/a/new.png"
-  make_png(new)
+  make_png(new, "tomato")
   before <- tools::md5sum(new)
 
   run <- run_optimize()
@@ -246,4 +248,55 @@ test_that("a dry run lists uncommitted PNGs and changes nothing", {
   expect_match(run$text, "new.png", fixed = TRUE)
   expect_no_match(run$text, "committed.png", fixed = TRUE)
   expect_identical(tools::md5sum(new), before)
+})
+
+test_that("moved PNGs are left alone", {
+  skip_without_tools()
+  make_figure_fixture()
+  folder <- "static/images/posts/a"
+  make_png(fs::path(folder, "second.png"), "tomato")
+  git("add", ".")
+  git("commit", "--quiet", "--no-verify", "-m", "second")
+  before <- unname(tools::md5sum(fs::path(
+    folder,
+    c("committed.png", "second.png")
+  )))
+  moved <- fs::path(folder, c("moved.png", "moved-with-git.png"))
+  fs::file_move(fs::path(folder, "committed.png"), moved[[1]])
+  git("mv", fs::path(folder, "second.png"), moved[[2]])
+
+  run <- run_optimize("--apply")
+
+  expect_equal(run$status, 0L)
+  expect_identical(unname(tools::md5sum(moved)), before)
+})
+
+test_that("staged PNGs must be staged again after compression", {
+  skip_without_tools()
+  make_figure_fixture()
+  make_png("static/images/posts/a/staged.png", "tomato")
+  git("add", "static/images/posts/a/staged.png")
+  make_png("static/images/posts/a/unstaged.png", "gold")
+
+  run <- run_optimize("--apply")
+
+  warning <- sub(".*git add", "", run$text)
+  expect_match(warning, "/staged.png", fixed = TRUE)
+  expect_no_match(warning, "/unstaged.png", fixed = TRUE)
+})
+
+test_that("deleted and ignored PNGs are skipped", {
+  skip_without_tools()
+  make_figure_fixture()
+  ignored <- "static/images/ignored/a.png"
+  make_png(ignored, "tomato")
+  writeLines("static/images/ignored/", ".gitignore")
+  before <- tools::md5sum(ignored)
+  fs::file_delete("static/images/posts/a/committed.png")
+
+  run <- run_optimize("--apply")
+
+  expect_equal(run$status, 0L)
+  expect_match(run$text, "0 files, 0.\n", fixed = TRUE)
+  expect_identical(tools::md5sum(ignored), before)
 })

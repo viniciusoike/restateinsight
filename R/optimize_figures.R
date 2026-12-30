@@ -212,24 +212,50 @@ convert_frozen_svg <- function(svg) {
 
 # PNG -------------------------------------------------------------------------
 
-git_paths <- function(args) {
-  paths <- suppressWarnings(system2(
+run_git <- function(args) {
+  output <- suppressWarnings(system2(
     "git",
-    c("-c core.quotepath=off", args, "--", shQuote(PNG_PATHSPECS)),
+    c("-c core.quotepath=off", args),
     stdout = TRUE
   ))
-  if (!is.null(attr(paths, "status"))) {
+  if (!is.null(attr(output, "status"))) {
     cli_abort("{.code git {args[[1]]}} failed.")
   }
 
-  return(paths)
+  return(output)
+}
+
+git_paths <- function(args) {
+  return(run_git(c(args, "--", shQuote(PNG_PATHSPECS))))
 }
 
 find_uncommitted_pngs <- function() {
   new <- git_paths(c("ls-files", "--others", "--exclude-standard"))
   changed <- git_paths(c("diff", "--name-only", "--diff-filter=d", "HEAD"))
 
-  return(unique(c(new, changed)))
+  pngs <- unique(c(new, changed))
+
+  return(pngs[!is_committed(pngs)])
+}
+
+# TRUE for content that git already stores, such as the figures of a moved post
+is_committed <- function(paths) {
+  if (length(paths) == 0) {
+    return(logical(0))
+  }
+  ids <- run_git(c("hash-object", "--", shQuote(paths)))
+  committed <- run_git(c(
+    "ls-tree",
+    "-r",
+    shQuote("--format=%(objectname)"),
+    "HEAD"
+  ))
+
+  return(ids %in% committed)
+}
+
+find_staged_pngs <- function() {
+  return(git_paths(c("diff", "--cached", "--name-only", "--diff-filter=d")))
 }
 
 compress_pngs <- function(pngs) {
@@ -321,6 +347,14 @@ cli_alert_success("SVGs: {sum(svg_bytes)} to {sum(file_size(svgs))}.")
 if (length(pngs) > 0) {
   compress_pngs(pngs)
   cli_alert_success("PNGs: {sum(png_bytes)} to {sum(file_size(pngs))}.")
+
+  staged <- intersect(pngs, find_staged_pngs())
+  if (length(staged) > 0) {
+    cli_alert_warning(
+      "Run {.code git add} again on these PNGs, which were staged before the compression:"
+    )
+    cli_ul(staged)
+  }
 }
 
 cli_h1("SVGs replaced by WebP")
