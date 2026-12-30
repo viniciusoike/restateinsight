@@ -95,16 +95,19 @@ social media show no SVG previews. `R/check_site.R` fails the deploy otherwise.
 Site pages outside `posts/` use `description-meta:`, which search engines read
 but the page does not show.
 
-Keep pages light after rendering a new or re-executed post:
+Keep pages and the git history light after rendering a new or re-executed post,
+before committing it:
 
 1. `Rscript R/optimize_figures.R --apply` — minifies heavy SVGs, turns the
-   largest frozen maps into WebP, and trims Leaflet coordinates. Only needed
-   for posts with maps. Requires `brew install svgo librsvg webp`.
+   largest frozen maps into WebP, trims Leaflet coordinates, and compresses the
+   PNGs not yet committed, without loss. Requires
+   `brew install svgo librsvg webp oxipng`.
 2. `quarto render blog.qmd`, then `Rscript R/listing_thumbs.R --build` — makes
    the 800px card thumbnail of the post cover. Commit `static/images/listing/`.
 
 Two steps need no action: `R/lazy-images.lua` defers the images of each post,
-and CI compresses PNGs before deploying.
+and CI compresses PNGs before deploying the live site. Pull request previews
+skip that compression, so they are heavier than the live site.
 
 ## Draft Posts
 

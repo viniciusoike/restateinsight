@@ -41,9 +41,12 @@ jobs:
       - name: Render site
         run: quarto render
 
-      # Lossless. Runs here rather than on the committed files because
-      # rewriting every PNG would add ~190 MB to the git history.
+      # Lossless, and only for the live site: it takes about two minutes, which
+      # a preview does not need. Runs here because rewriting the PNGs already
+      # committed would add ~190 MB to the git history. New ones are compressed
+      # before the commit (see R/optimize_figures.R).
       - name: Compress PNGs
+        if: github.event_name != 'pull_request'
         env:
           VERSION: 10.2.1
           SHA256: 1813750ef592c5350ca79c88f98b2c0876d05c826dc7156245256d4255c1ad17
