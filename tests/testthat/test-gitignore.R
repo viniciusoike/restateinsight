@@ -17,3 +17,10 @@ test_that("git sees the frozen output of a new post", {
   expect_false(is_ignored(paste0(new_post, "/execute-results/html.json")))
   expect_false(is_ignored(paste0(new_post, "/figure-html/map-1.webp")))
 })
+
+test_that("git ignores figures left next to a post, but not their thumbnails", {
+  figure <- "posts/general-posts/new-post/index_files/figure-html/map-1.png"
+
+  expect_true(is_ignored(figure))
+  expect_false(is_ignored(paste0("static/images/listing/", figure, ".webp")))
+})
