@@ -163,7 +163,8 @@ has changed enough that the copy feels stale.
   - After a presentation-only front matter edit or a URL/path replacement against a current freeze, run `Rscript R/bless_freeze.R` (dry run, `--apply` to write). Other edits require a fresh render.
   - `R/check_site.R` fails the deploy when the prose of a published post differs
     from its `_freeze/` entry, which means the edit is not on the site. Edits to
-    code chunks and front matter are not compared.
+    code chunks and front matter are not compared, nor is text deleted from a
+    post with an `asis` chunk.
   - `Rscript R/prune_build_cache.R` removes orphaned `_freeze/` entries and stale `.quarto/` session temp dirs. Figures that no page shows (left behind when a chunk gets a label) double as visual references: move them with `--archive-to <folder>`, never delete them.
   - Migration status and open work: `_notes/migration-plan.md`.
 

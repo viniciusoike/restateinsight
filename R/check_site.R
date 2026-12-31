@@ -36,6 +36,8 @@ BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
 LARGE_ASSET_BYTES <- 5 * 1024^2
 # Inline R code, which knitr replaces with its value
 INLINE_CODE <- "`r [^`]+`"
+# Chunk option that prints Markdown into the freeze without an output div
+ASIS_OUTPUT <- "\\b(results|output)\\s*[:=]\\s*[\"']?asis"
 SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
 
 REF_XPATHS <- c(
@@ -402,8 +404,8 @@ has_unkeyed_tile_url <- function(txt) {
 
 # Stale freezes ---------------------------------------------------------------
 
-#' Prose of a Markdown document: everything outside the front matter, fenced
-#' blocks and the output of executed chunks (`::: {.cell...}` in a freeze).
+#' Prose of a Markdown document: everything outside the front matter, HTML
+#' comments, fenced blocks and the output of executed chunks (`::: {.cell...}` in a freeze).
 extract_prose <- function(text) {
   lines <- strsplit(paste(text, collapse = "\n"), "\r?\n")[[1]]
   ends <- which(trimws(lines) == "---")
@@ -414,7 +416,21 @@ extract_prose <- function(text) {
   keep <- logical(length(lines))
   fence <- ""
   cell_depth <- 0
+  in_comment <- FALSE
   for (i in seq_along(lines)) {
+    if (!nzchar(fence)) {
+      text <- lines[[i]]
+      if (in_comment) {
+        in_comment <- !grepl("-->", text, fixed = TRUE)
+        text <- if (in_comment) "" else sub("^.*?-->", "", text, perl = TRUE)
+      }
+      text <- gsub("<!--.*?-->", "", text, perl = TRUE)
+      if (grepl("<!--", text, fixed = TRUE)) {
+        in_comment <- TRUE
+        text <- sub("<!--.*$", "", text, perl = TRUE)
+      }
+      lines[[i]] <- text
+    }
     line <- trimws(lines[[i]])
     marker <- regmatches(line, regexpr("^(`{3,}|~{3,})", line))
     if (nzchar(fence)) {
@@ -446,7 +462,7 @@ extract_prose <- function(text) {
 normalize_prose <- function(lines) {
   lines <- sub("^\\s*\\d+[.)]\\s+", "", lines, perl = TRUE)
   lines <- gsub("</?[A-Za-z][^>]*>|(?<=\\])\\{[^}]*\\}", "", lines, perl = TRUE)
-  other <- "(?!(?<=\\d)[.,](?=\\d)|-(?=\\d)|%)[^\\p{L}\\p{N}]"
+  other <- "(?!(?<=\\d)[.,](?=\\d)|[-\u2212](?=\\d)|%)[^\\p{L}\\p{N}]"
 
   return(gsub(other, "", lines, perl = TRUE))
 }
@@ -474,13 +490,44 @@ find_missing_lines <- function(lines, reference) {
 is_inline_result <- function(lines, source_lines) {
   templates <- grep(INLINE_CODE, source_lines, perl = TRUE, value = TRUE)
   matched <- logical(length(lines))
-  for (template in strsplit(templates, INLINE_CODE, perl = TRUE)) {
-    pattern <- paste0("\\Q", normalize_prose(template), "\\E", collapse = ".*")
-    pattern <- paste0("^", pattern, ".*$")
+  for (template in templates) {
+    # The extra piece keeps the end of the line when it is not inline code
+    pieces <- strsplit(paste0(template, " "), INLINE_CODE, perl = TRUE)[[1]]
+    pattern <- paste0("\\Q", normalize_prose(pieces), "\\E", collapse = ".*")
+    pattern <- paste0("^", pattern, "$")
     matched <- matched | grepl(pattern, normalize_prose(lines), perl = TRUE)
   }
 
   return(matched)
+}
+
+#' Edits that separate the source of a post from its frozen Markdown.
+find_edits <- function(source_text, frozen_text) {
+  source_prose <- extract_prose(source_text)
+  frozen_prose <- extract_prose(frozen_text)
+  is_asis <- any(grepl(ASIS_OUTPUT, source_text, perl = TRUE))
+  is_inline <- any(grepl(INLINE_CODE, source_prose, perl = TRUE))
+
+  added <- find_missing_lines(source_prose, frozen_prose)
+  # Text printed by an asis chunk looks like text deleted from the source
+  removed <- if (is_asis) {
+    character()
+  } else {
+    find_missing_lines(frozen_prose, source_prose)
+  }
+  removed <- removed[!is_inline_result(removed, source_prose)]
+  edits <- c(
+    sprintf("not published: %s", added),
+    sprintf("still published: %s", removed)
+  )
+
+  joined <- function(lines) paste(normalize_prose(lines), collapse = "")
+  is_comparable <- !is_asis && !is_inline && length(edits) == 0
+  if (is_comparable && joined(source_prose) != joined(frozen_prose)) {
+    edits <- "the text is in another order, or a repeated passage changed"
+  }
+
+  return(edits)
 }
 
 #' Published posts whose prose differs from their _freeze/ entry. Project
@@ -509,16 +556,7 @@ check_stale_freeze <- function(source_dir) {
         return(NULL)
       }
       frozen <- jsonlite::fromJSON(freeze, simplifyVector = FALSE)
-      source_prose <- extract_prose(source_text)
-      frozen_prose <- extract_prose(frozen$result$markdown)
-
-      added <- find_missing_lines(source_prose, frozen_prose)
-      removed <- find_missing_lines(frozen_prose, source_prose)
-      removed <- removed[!is_inline_result(removed, source_prose)]
-      problem <- c(
-        sprintf("not published: %s", added),
-        sprintf("still published: %s", removed)
-      )
+      problem <- find_edits(source_text, frozen$result$markdown)
       return(data.frame(
         source = rep(source, length(problem)),
         problem = problem

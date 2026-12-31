@@ -485,3 +485,72 @@ test_that("chunk output outside a cell, HTML tags and attributes are not edits",
   )
   expect_equal(nrow(check_stale_freeze(fx$root)), 0)
 })
+
+test_that("text printed by an asis chunk is not an edit", {
+  fx <- make_fixture()
+  asis <- c("```{r}", "#| output: asis", "cat(text)", "```")
+  write_frozen_post(
+    fx$root,
+    c("Before.", "", asis, "", "After."),
+    c("Before.", "", "Generated sentence.", "", "After.")
+  )
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
+
+  write_frozen_post(
+    fx$root,
+    c("Before.", "", asis, "", "After, corrected."),
+    c("Before.", "", "Generated sentence.", "", "After.")
+  )
+  expect_match(check_stale_freeze(fx$root)$problem, "After, corrected.")
+})
+
+test_that("HTML comments are not compared and cannot hide an edit", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    c(
+      "Text. <!-- new note -->",
+      "",
+      "<!-- more",
+      "```",
+      "notes -->",
+      "",
+      "Same."
+    ),
+    c("Text.", "", "<!-- old note -->", "", "Same.")
+  )
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
+
+  write_frozen_post(
+    fx$root,
+    c("<!-- more", "```", "notes -->", "", "The corrected claim."),
+    "The wrong claim."
+  )
+  expect_gt(nrow(check_stale_freeze(fx$root)), 0)
+})
+
+test_that("a Unicode minus sign is part of the number", {
+  fx <- make_fixture()
+  write_frozen_post(fx$root, "Fell \u22125%.", "Fell 5%.")
+  expect_gt(nrow(check_stale_freeze(fx$root)), 0)
+})
+
+test_that("text deleted after an inline result is reported", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    "The mean is `r x` in the sample.",
+    "The mean is 4.7 in the sample. This claim was deleted."
+  )
+  expect_match(check_stale_freeze(fx$root)$problem, "This claim was deleted")
+})
+
+test_that("text that only changed place is reported", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    c("Treatment", "", "Rate: 5%", "", "Control", "", "Rate: 9%"),
+    c("Treatment", "", "Rate: 9%", "", "Control", "", "Rate: 5%")
+  )
+  expect_match(check_stale_freeze(fx$root)$problem, "order")
+})
