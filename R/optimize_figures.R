@@ -11,14 +11,17 @@
 #      looks worse: the borders between polygons of the same color are seams
 #      one pixel wide, which fade when the browser shrinks the image.
 #   3. Leaflet maps: polygon coordinates keep 5 decimals (about 1 m).
+#   4. PNGs with no commit yet: oxipng recompresses them without loss and keeps
+#      their metadata, color profile included. Committed PNGs stay as they are, because git would
+#      store the new version next to the old one.
 #
 #   Rendering a post with execution writes the original figures again, so run
-#   this script after adding or re-executing a post with maps. Files already
-#   optimized are skipped. PNGs are compressed in CI (see netlify.yml), which
-#   keeps rewritten binaries out of the git history.
+#   this script after adding or re-executing a post, before committing. Files
+#   already optimized are skipped. CI compresses every PNG of the live site
+#   (see netlify.yml), including the ones committed before this script did.
 #
 # REQUIREMENTS
-#   brew install svgo librsvg webp
+#   brew install svgo librsvg webp oxipng
 #
 # USAGE
 #   Rscript R/optimize_figures.R                     # dry run
@@ -26,6 +29,7 @@
 #   Rscript R/optimize_figures.R --apply --webp-above 0.5   # limit in MB
 #
 #   Run from the project root. Undo with `git restore _freeze static posts`.
+#   New PNGs have no version to restore, but their pixels do not change.
 
 library(cli)
 library(fs)
@@ -41,6 +45,7 @@ WEBP_ABOVE_MB <- 1
 WEBP_MAX_WIDTH <- 1600L
 WEBP_MAX_HEIGHT <- 1800L
 COORDINATE_DECIMALS <- 5L
+PNG_PATHSPECS <- c("_freeze/*.png", "posts/*.png", "static/images/*.png")
 
 # Leaflet polygons: "lng":[...] and "lat":[...], with the quotes escaped when
 # the widget sits inside the freeze JSON
@@ -205,6 +210,60 @@ convert_frozen_svg <- function(svg) {
   return(invisible(webp))
 }
 
+# PNG -------------------------------------------------------------------------
+
+run_git <- function(args) {
+  output <- suppressWarnings(system2(
+    "git",
+    c("-c core.quotepath=off", args),
+    stdout = TRUE
+  ))
+  if (!is.null(attr(output, "status"))) {
+    cli_abort("{.code git {args[[1]]}} failed.")
+  }
+
+  return(output)
+}
+
+git_paths <- function(args) {
+  return(run_git(c(args, "--", shQuote(PNG_PATHSPECS))))
+}
+
+find_uncommitted_pngs <- function() {
+  new <- git_paths(c("ls-files", "--others", "--exclude-standard"))
+  changed <- git_paths(c("diff", "--name-only", "--diff-filter=d", "HEAD"))
+
+  pngs <- unique(c(new, changed))
+
+  return(pngs[!is_committed(pngs)])
+}
+
+# TRUE for content that git already stores, such as the figures of a moved post
+is_committed <- function(paths) {
+  if (length(paths) == 0) {
+    return(logical(0))
+  }
+  ids <- run_git(c("hash-object", "--", shQuote(paths)))
+  committed <- run_git(c(
+    "ls-tree",
+    "-r",
+    shQuote("--format=%(objectname)"),
+    "HEAD"
+  ))
+
+  return(ids %in% committed)
+}
+
+find_staged_pngs <- function() {
+  return(git_paths(c("diff", "--cached", "--name-only", "--diff-filter=d")))
+}
+
+compress_pngs <- function(pngs) {
+  run_tool("oxipng", c("--opt 2", "--quiet", shQuote(pngs)))
+
+  return(invisible(pngs))
+}
+
 # Leaflet ---------------------------------------------------------------------
 
 trim_coordinates <- function(text) {
@@ -235,12 +294,12 @@ if (!file_exists("_quarto.yml") || !dir_exists(FREEZE_ROOT)) {
     "Run this script from the project root (where {.file _quarto.yml} is)."
   )
 }
-tools <- c("svgo", "rsvg-convert", "cwebp")
+tools <- c("svgo", "rsvg-convert", "cwebp", "oxipng")
 missing_tools <- tools[!nzchar(Sys.which(tools))]
 if (length(missing_tools) > 0) {
   cli_abort(c(
     "Missing command-line tool{?s}: {.code {missing_tools}}.",
-    "i" = "Install with {.code brew install svgo librsvg webp}."
+    "i" = "Install with {.code brew install svgo librsvg webp oxipng}."
   ))
 }
 
@@ -263,6 +322,15 @@ cli_h1("SVGs to minify")
 cli_ul(paste0(svgs, " (", format(svg_bytes), ")"))
 cli_text("{length(svgs)} file{?s}, {sum(svg_bytes)}.")
 
+pngs <- find_uncommitted_pngs()
+png_bytes <- file_size(pngs)
+
+cli_h1("Uncommitted PNGs to compress")
+if (length(pngs) > 0) {
+  cli_ul(paste0(pngs, " (", format(png_bytes), ")"))
+}
+cli_text("{length(pngs)} file{?s}, {sum(png_bytes)}.")
+
 if (!apply_changes) {
   cli_rule()
   cli_alert_info("Dry run. Re-run with {.code --apply} to write changes.")
@@ -275,6 +343,19 @@ for (svg in cli_progress_along(svgs, name = "Minifying SVGs")) {
   minify_svg(svgs[[svg]])
 }
 cli_alert_success("SVGs: {sum(svg_bytes)} to {sum(file_size(svgs))}.")
+
+if (length(pngs) > 0) {
+  compress_pngs(pngs)
+  cli_alert_success("PNGs: {sum(png_bytes)} to {sum(file_size(pngs))}.")
+
+  staged <- intersect(pngs, find_staged_pngs())
+  if (length(staged) > 0) {
+    cli_alert_warning(
+      "Run {.code git add} again on these PNGs, which were staged before the compression:"
+    )
+    cli_ul(staged)
+  }
+}
 
 cli_h1("SVGs replaced by WebP")
 frozen_svgs <- Filter(is_shown, find_frozen_svgs())
