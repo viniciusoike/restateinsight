@@ -305,148 +305,183 @@ test_that("an SVG preview with a query string is reported", {
   expect_match(check_page_meta(fx$site, fx$root)$problem, "SVG")
 })
 
-text_page <- function(...) {
-  c("<html><body><main>", ..., "</main></body></html>")
+# A post and its _freeze/ entry. Posts without an R chunk are never frozen.
+write_frozen_post <- function(root, source, frozen, yaml = "title: ok") {
+  chunk <- c("```{r}", "x <- 1", "```", "")
+  write_file(
+    root,
+    "posts/ok/index.qmd",
+    c("---", yaml, "---", "", chunk, source)
+  )
+  entry <- list(
+    hash = "0",
+    result = list(
+      engine = "knitr",
+      markdown = paste(c("---", yaml, "---", "", frozen), collapse = "\n")
+    )
+  )
+  write_file(
+    root,
+    "_freeze/posts/ok/index/execute-results/html.json",
+    jsonlite::toJSON(entry, auto_unbox = TRUE)
+  )
 }
 
-test_that("source text missing from the published page is reported", {
+test_that("text added to a source after its freeze is reported", {
   fx <- make_fixture()
-  write_file(
+  kept <- "This sentence reached the published page."
+  added <- "This correction never left the source file."
+  write_frozen_post(fx$root, c(kept, "", added), kept)
+  stale <- check_stale_freeze(fx$root)
+  expect_equal(stale$source, "posts/ok/index.qmd")
+  expect_match(stale$problem, added, fixed = TRUE)
+})
+
+test_that("text removed from a source but still frozen is reported", {
+  fx <- make_fixture()
+  kept <- "This sentence is still true."
+  removed <- "This wrong claim was deleted."
+  write_frozen_post(fx$root, kept, c(kept, "", removed))
+  expect_match(check_stale_freeze(fx$root)$problem, removed, fixed = TRUE)
+})
+
+test_that("a changed number is an edit, however small", {
+  fx <- make_fixture()
+  edits <- list(
+    c("Prices rose 1.2 percent.", "Prices rose 12 percent."),
+    c("Foram 16,1 milhões.", "Foram 16 milhões."),
+    c("A variação foi de -5%.", "A variação foi de 5%.")
+  )
+  for (edit in edits) {
+    write_frozen_post(fx$root, edit[[1]], edit[[2]])
+    expect_gt(nrow(check_stale_freeze(fx$root)), 0)
+  }
+})
+
+test_that("Markdown that the page renders differently is not an edit", {
+  fx <- make_fixture()
+  text <- c(
+    "Read the [full documentation][docs] first.[^1]",
+    "",
+    "[docs]: https://example.com/documentation",
+    "",
+    "[^1]: A note.",
+    "",
+    "[^unused]: A note that no sentence cites.",
+    "",
+    "<!-- a private comment -->",
+    "",
+    "::: {.content-visible when-format=\"pdf\"}",
+    "Text that only the PDF shows.",
+    ":::",
+    "",
+    "The model is $y_{t} = \\phi_{1} y_{t-1}$."
+  )
+  write_frozen_post(fx$root, text, text)
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
+})
+
+test_that("formatting and line breaks are not edits", {
+  fx <- make_fixture()
+  write_frozen_post(
     fx$root,
-    "posts/ok/index.qmd",
     c(
-      "---",
-      "title: ok",
-      "---",
-      "This sentence reached the published page.",
+      "- First *item*, costing R$ 10",
+      "- Second item",
       "",
-      "This correction never left the source file."
-    )
-  )
-  write_file(
-    fx$site,
-    "posts/ok/index.html",
-    text_page("<p>This sentence reached the published page.</p>")
-  )
-  stale <- check_stale_text(fx$site, fx$root)
-  expect_equal(stale$page, "posts/ok/index.html")
-  expect_equal(stale$text, "This correction never left the source file.")
-})
-
-test_that("text that differs only by Markdown syntax is not stale", {
-  fx <- make_fixture()
-  write_file(
-    fx$root,
-    "posts/ok/index.qmd",
+      "One line",
+      "here."
+    ),
     c(
-      "---",
-      "title: ok",
-      "---",
-      "## A heading with *emphasis* in it {#sec-one .unnumbered}",
+      "*   First _item_, costing R\\$ 10",
+      "*   Second item",
       "",
-      "1.  Preços **\"altos\"** em [São Paulo](https://example.com/a_(b)), veja `filter()`.[^1]",
-      "",
-      "[^1]: The note cites <https://example.com/note> as its source."
+      "One line here."
     )
   )
-  write_file(
-    fx$site,
-    "posts/ok/index.html",
-    text_page(
-      "<h2>A heading with <em>emphasis</em> in it</h2>",
-      "<ol><li>Preços <strong>\u201caltos\u201d</strong> em <a href='#'>São Paulo</a>,",
-      "veja <code>filter()</code>.",
-      "<a href='#fn1' class='footnote-ref'><sup>1</sup></a></li></ol>",
-      "<p>The note cites <a href='#'>https://example.com/note</a> as its source.</p>"
-    )
-  )
-  expect_equal(nrow(check_stale_text(fx$site, fx$root)), 0)
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
 })
 
-test_that("code, math, comments and drafts are not compared as text", {
+test_that("chunk output and inline results are not edits", {
   fx <- make_fixture()
-  hidden <- c(
-    "```{r}",
-    "# a comment inside a chunk that is not echoed",
-    "```",
-    "",
-    "$$",
-    "y_{t} = \\beta_{0} + \\beta_{1} x_{t} + u_{t}",
-    "$$",
-    "",
-    "The estimate of $\\beta_{1}$ is `r round(b, 2)` in this sample.",
-    "",
-    "<!-- a private note that",
-    "spans more than one line of the source -->"
+  write_frozen_post(
+    fx$root,
+    c(
+      "::: {.callout-note}",
+      "The mean is `r round(x, 1)` in the sample.",
+      ":::"
+    ),
+    c(
+      "::: {.cell}",
+      "```{.r .cell-code}",
+      "x <- 1",
+      "```",
+      "",
+      "::: {.cell-output .cell-output-stdout}",
+      "Text that the chunk printed.",
+      ":::",
+      ":::",
+      "",
+      "::: {.callout-note}",
+      "The mean is 4.7 in the sample.",
+      ":::"
+    )
   )
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
+})
+
+test_that("text around an inline result is still compared", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    "The median is `r round(x, 1)` in the sample.",
+    "The mean is 4.7 in the sample."
+  )
+  expect_gt(nrow(check_stale_freeze(fx$root)), 0)
+})
+
+test_that("drafts and posts that no longer run code are not compared", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    "New.",
+    "Old.",
+    yaml = c("title: d", "draft: true")
+  )
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
+
+  # Quarto renders a source without chunks directly and ignores its old freeze
+  write_frozen_post(fx$root, "New.", "Old.")
   write_file(
     fx$root,
     "posts/ok/index.qmd",
-    c("---", "title: ok", "---", hidden)
+    c("---", "title: ok", "---", "New.")
   )
-  write_file(fx$site, "posts/ok/index.html", text_page("<p>Other</p>"))
-  write_file(
-    fx$root,
-    "posts/draft/index.qmd",
-    c("---", "draft: true", "---", "A sentence that only the draft has so far.")
-  )
-  expect_equal(nrow(check_stale_text(fx$site, fx$root)), 0)
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
 })
 
-test_that("stale text fails the site check", {
+test_that("a stale freeze fails the site check and is reported as written", {
   fx <- make_fixture()
   before <- suppressMessages(check_site(fx$site, fx$root))$n_errors
-  write_file(
-    fx$root,
-    "posts/ok/index.qmd",
-    c("---", "title: ok", "---", "This correction never left the source file.")
-  )
-  after <- suppressMessages(check_site(fx$site, fx$root))$n_errors
-  expect_equal(after, before + 1)
-})
-
-test_that("equations between paragraphs do not hide or create stale text", {
-  fx <- make_fixture()
-  write_file(
-    fx$root,
-    "posts/ok/index.qmd",
-    c(
-      "---",
-      "title: ok",
-      "---",
-      "The estimated model has this form: $$",
-      "y_{t} = \\phi_{1} y_{t-1}",
-      "$$",
-      "Note that the standard errors are large.",
-      "",
-      "\\begin{equation}",
-      "\\text{a label that only the equation shows}",
-      "\\end{equation}"
-    )
-  )
-  write_file(
-    fx$site,
-    "posts/ok/index.html",
-    text_page(
-      "<p>The estimated model has this form: <span>\\[y\\]</span></p>",
-      "<p>Note that the standard errors are large.</p>"
-    )
-  )
-  expect_equal(nrow(check_stale_text(fx$site, fx$root)), 0)
-})
-
-test_that("stale text with braces is reported as written", {
-  fx <- make_fixture()
-  write_file(
-    fx$root,
-    "posts/ok/index.qmd",
-    c(
-      "---",
-      "title: ok",
-      "---",
-      "The package {shiny} builds the whole app, see $\\phi_{1}$."
-    )
-  )
-  report <- cli::cli_fmt(check_site(fx$site, fx$root))
+  write_frozen_post(fx$root, "The package {shiny} builds it.", character())
+  report <- cli::cli_fmt(after <- check_site(fx$site, fx$root))
+  expect_equal(after$n_errors, before + 1)
   expect_match(paste(report, collapse = " "), "{shiny}", fixed = TRUE)
+})
+
+test_that("chunk output outside a cell, HTML tags and attributes are not edits", {
+  fx <- make_fixture()
+  write_frozen_post(
+    fx$root,
+    "<br> Men are in [green]{style=\"color:#1b9e77\"} here.",
+    c(
+      "<br>",
+      "Men are in <span style='color: #1B9E77'>green</span> here.",
+      "",
+      "::: {.cell-output-display}",
+      "Text that knitr printed as is.",
+      ":::"
+    )
+  )
+  expect_equal(nrow(check_stale_freeze(fx$root)), 0)
 })

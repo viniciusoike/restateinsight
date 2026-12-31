@@ -10,8 +10,8 @@
 #     draft;
 #   - pages without a description, and posts whose cover does not reach their
 #     social media preview;
-#   - published posts that lack text from their source, because the _freeze/
-#     entry is older than the edit;
+#   - published posts whose prose differs from their _freeze/ entry, so the
+#     site shows the text from before the edit;
 #   - referenced assets above 5 MB (warning only).
 #
 #   HTML pages and the RSS feed (blog.xml) item bodies are both scanned.
@@ -34,8 +34,8 @@ SITE_HOSTS <- "^https?://(www\\.)?restateinsight\\.com"
 NESTED_BUILD_PATTERN <- "(^|/)_site[^/]*/"
 BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
 LARGE_ASSET_BYTES <- 5 * 1024^2
-# Shorter fragments (table cells, one-word headings) match by accident
-MIN_TEXT_CHARS <- 20
+# Inline R code, which knitr replaces with its value
+INLINE_CODE <- "`r [^`]+`"
 SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
 
 REF_XPATHS <- c(
@@ -400,102 +400,67 @@ has_unkeyed_tile_url <- function(txt) {
   any(!grepl("[?&;]key=[^&\"'\\\\[:space:]]", tiles))
 }
 
-# Source text -----------------------------------------------------------------
+# Stale freezes ---------------------------------------------------------------
 
-#' Markdown that Pandoc or knitr replaces, so the page shows other text: images,
-#' shortcodes, code spans, math, cross-references and table cell borders.
-REPLACED_MARKDOWN <- paste(
-  "!\\[[^]]*\\]\\([^)]*\\)",
-  "\\{\\{<.*?>\\}\\}",
-  "`[^`]+`",
-  "\\$[^$\\s](?:[^$]*[^$\\s])?\\$",
-  "@[A-Za-z][\\w:-]*",
-  "\\|",
-  sep = "|"
-)
-
-#' Lines of a source file outside its front matter and fenced blocks.
-read_prose <- function(file) {
-  lines <- readLines(file, warn = FALSE, encoding = "UTF-8")
-  ends <- which(lines == "---")
+#' Prose of a Markdown document: everything outside the front matter, fenced
+#' blocks and the output of executed chunks (`::: {.cell...}` in a freeze).
+extract_prose <- function(text) {
+  lines <- strsplit(paste(text, collapse = "\n"), "\r?\n")[[1]]
+  ends <- which(trimws(lines) == "---")
   if (length(ends) >= 2 && ends[[1]] == 1) {
     lines <- lines[-seq_len(ends[[2]])]
   }
 
   keep <- logical(length(lines))
   fence <- ""
+  cell_depth <- 0
   for (i in seq_along(lines)) {
-    marker <- trimws(regmatches(
-      lines[[i]],
-      regexpr("^\\s*(`{3,}|~{3,})", lines[[i]])
-    ))
-    if (length(marker) == 0) {
-      keep[[i]] <- !nzchar(fence)
-    } else if (!nzchar(fence)) {
+    line <- trimws(lines[[i]])
+    marker <- regmatches(line, regexpr("^(`{3,}|~{3,})", line))
+    if (nzchar(fence)) {
+      if (startsWith(line, fence)) {
+        fence <- ""
+      }
+    } else if (length(marker) > 0) {
       fence <- marker
-    } else if (startsWith(marker, fence)) {
-      fence <- ""
+    } else if (cell_depth > 0) {
+      # Output divs nest inside the cell; a bare ::: closes the innermost one
+      if (grepl("^:::+$", line)) {
+        cell_depth <- cell_depth - 1
+      } else if (startsWith(line, ":::")) {
+        cell_depth <- cell_depth + 1
+      }
+    } else if (grepl("^:::+ *\\{\\.cell\\b", line)) {
+      cell_depth <- 1
+    } else {
+      keep[[i]] <- TRUE
     }
   }
 
   return(lines[keep])
 }
 
-#' Remove the Markdown syntax that leaves no text on the page.
-strip_markdown <- function(lines) {
-  text <- paste(lines, collapse = "\n")
-  rules <- c(
-    "(?s)<!--.*?-->" = "\n",
-    "(?s)\\\\begin\\{([^}]+)\\}.*?\\\\end\\{\\1\\}" = "\n",
-    "(?s)\\$\\$.*?\\$\\$" = "\n",
-    # Footnote marks, then links, which can wrap over two lines
-    "\\[\\^[^]]+\\]:?" = "",
-    "(?<!!)\\[((?:[^][]|\\[[^][]*\\])*)\\]\\((?:[^()]|\\([^()]*\\))*\\)" = "\\1",
-    "<(https?://[^>]+)>" = "\\1",
-    "</?[A-Za-z][^>]*>" = "",
-    # Attributes such as {#sec-one .unnumbered}, but not a literal {shiny}
-    "\\{[.#][^}]*\\}|\\{[^}]*=[^}]*\\}" = "",
-    "&#?\\w+;" = "",
-    "(?m)^\\s*(?:\\d+[.)]|:::.*)" = ""
-  )
-  for (pattern in names(rules)) {
-    text <- gsub(pattern, rules[[pattern]], text, perl = TRUE)
-  }
+#' Letters, digits, and the marks that change a number: decimal separators,
+#' minus signs and percent signs. HTML tags, span attributes, other punctuation
+#' and spacing are formatting.
+normalize_prose <- function(lines) {
+  lines <- sub("^\\s*\\d+[.)]\\s+", "", lines, perl = TRUE)
+  lines <- gsub("</?[A-Za-z][^>]*>|(?<=\\])\\{[^}]*\\}", "", lines, perl = TRUE)
+  other <- "(?!(?<=\\d)[.,](?=\\d)|-(?=\\d)|%)[^\\p{L}\\p{N}]"
 
-  return(strsplit(text, "\n", fixed = TRUE)[[1]])
+  return(gsub(other, "", lines, perl = TRUE))
 }
 
-#' Letters and digits only, so punctuation and spacing never count as edits.
-normalize_text <- function(text) {
-  return(tolower(gsub("[^\\p{L}\\p{N}]+", "", text, perl = TRUE)))
-}
-
-#' Visible text of a rendered page, without footnote numbers.
-read_page_text <- function(file) {
-  doc <- read_html(file)
-  if (!inherits(doc, "xml_node")) {
-    return("")
-  }
-  nodes <- xml_find_all(
-    doc,
-    paste0(
-      "//body//text()[not(ancestor::script or ancestor::style or ",
-      "ancestor::a[contains(@class, 'footnote-ref')])]"
-    )
-  )
-
-  return(normalize_text(paste(xml_text(nodes), collapse = "")))
-}
-
-#' Lines of `file` with a fragment that `page_text` does not contain.
-find_missing_lines <- function(file, page_text) {
-  lines <- strip_markdown(read_prose(file))
+#' Lines of `lines` whose text does not occur in `reference`. A line with
+#' inline R code is compared piece by piece, around the computed values.
+find_missing_lines <- function(lines, reference) {
+  reference <- paste(normalize_prose(reference), collapse = "")
   is_missing <- vapply(
-    strsplit(lines, REPLACED_MARKDOWN, perl = TRUE),
-    function(fragments) {
-      fragments <- normalize_text(fragments)
-      fragments <- fragments[nchar(fragments) >= MIN_TEXT_CHARS]
-      found <- vapply(fragments, grepl, logical(1), x = page_text, fixed = TRUE)
+    strsplit(lines, INLINE_CODE, perl = TRUE),
+    function(pieces) {
+      pieces <- normalize_prose(pieces)
+      pieces <- pieces[nzchar(pieces)]
+      found <- vapply(pieces, grepl, logical(1), x = reference, fixed = TRUE)
       return(!all(found))
     },
     logical(1)
@@ -504,28 +469,67 @@ find_missing_lines <- function(file, page_text) {
   return(trimws(lines[is_missing]))
 }
 
-#' Text that a post's source has and its published page lacks. Project renders
-#' replay _freeze/, so an edit stays unpublished until the post is rendered
-#' again (or blessed, see R/bless_freeze.R).
-check_stale_text <- function(site, source_dir) {
-  sources <- list_sources(source_dir)
-  sources <- sources[
-    !path_rel(sources, source_dir) %in% find_drafts(source_dir)
-  ]
-  pages <- path_ext_set(path_rel(sources, source_dir), "html")
-  published <- file_exists(path(site, pages))
+#' TRUE for lines that show a computed value: they match a source line with
+#' inline R code once the code is replaced by any text.
+is_inline_result <- function(lines, source_lines) {
+  templates <- grep(INLINE_CODE, source_lines, perl = TRUE, value = TRUE)
+  matched <- logical(length(lines))
+  for (template in strsplit(templates, INLINE_CODE, perl = TRUE)) {
+    pattern <- paste0("\\Q", normalize_prose(template), "\\E", collapse = ".*")
+    pattern <- paste0("^", pattern, ".*$")
+    matched <- matched | grepl(pattern, normalize_prose(lines), perl = TRUE)
+  }
+
+  return(matched)
+}
+
+#' Published posts whose prose differs from their _freeze/ entry. Project
+#' renders replay the freeze, so such an edit is not on the site until the post
+#' is rendered again (or blessed, see R/bless_freeze.R).
+check_stale_freeze <- function(source_dir) {
+  sources <- as.character(path_rel(list_sources(source_dir), source_dir))
+  sources <- setdiff(sources, find_drafts(source_dir))
+  freezes <- path(
+    source_dir,
+    "_freeze",
+    path_ext_remove(sources),
+    "execute-results",
+    "html.json"
+  )
 
   rows <- Map(
-    function(source, page) {
-      missing <- find_missing_lines(source, read_page_text(path(site, page)))
-      return(data.frame(page = rep(page, length(missing)), text = missing))
+    function(source, freeze) {
+      source_text <- readLines(
+        path(source_dir, source),
+        warn = FALSE,
+        encoding = "UTF-8"
+      )
+      # Quarto ignores the freeze of a source without chunks
+      if (!any(grepl("^\\s*```+\\s*\\{r[ ,}]", source_text))) {
+        return(NULL)
+      }
+      frozen <- jsonlite::fromJSON(freeze, simplifyVector = FALSE)
+      source_prose <- extract_prose(source_text)
+      frozen_prose <- extract_prose(frozen$result$markdown)
+
+      added <- find_missing_lines(source_prose, frozen_prose)
+      removed <- find_missing_lines(frozen_prose, source_prose)
+      removed <- removed[!is_inline_result(removed, source_prose)]
+      problem <- c(
+        sprintf("not published: %s", added),
+        sprintf("still published: %s", removed)
+      )
+      return(data.frame(
+        source = rep(source, length(problem)),
+        problem = problem
+      ))
     },
-    sources[published],
-    as.character(pages[published])
+    sources[file_exists(freezes)],
+    freezes[file_exists(freezes)]
   )
   stale <- do.call(rbind, unname(rows))
   if (is.null(stale)) {
-    stale <- data.frame(page = character(), text = character())
+    stale <- data.frame(source = character(), problem = character())
   }
 
   return(stale)
@@ -562,7 +566,7 @@ check_site <- function(site = "_site", source_dir = ".") {
     drafts = check_draft_leaks(site, source_dir),
     carto = data.frame(page = check_unkeyed_carto(site)),
     meta = check_page_meta(site, source_dir),
-    stale = check_stale_text(site, source_dir),
+    stale = check_stale_freeze(source_dir),
     large = check_large_assets(refs)
   )
 
@@ -592,9 +596,9 @@ check_site <- function(site = "_site", source_dir = ".") {
   )
   report_rows(
     results$stale,
-    "Source text missing from its page (render the post again)",
+    "Edits missing from _freeze/ (render the post again)",
     function(r) {
-      paste0(r$page, ": ", strtrim(r$text, 100))
+      paste0(r$source, ": ", strtrim(r$problem, 120))
     }
   )
   if (nrow(results$large) > 0) {

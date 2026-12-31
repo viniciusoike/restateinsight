@@ -161,9 +161,9 @@ has changed enough that the copy feels stale.
   - A project render replays the frozen markdown and never executes, but it also **ignores source edits**: the freeze stores its own copy of the front matter and body.
   - `quarto render <file>` always executes, freeze or not. `quarto render <file> --use-freezer` replays the freeze without executing.
   - After a presentation-only front matter edit or a URL/path replacement against a current freeze, run `Rscript R/bless_freeze.R` (dry run, `--apply` to write). Other edits require a fresh render.
-  - `R/check_site.R` fails the deploy when a published page lacks text from its
-    source, which means the edit never reached the freeze. It compares prose
-    only, so changes to code chunks, math and short fragments go unnoticed.
+  - `R/check_site.R` fails the deploy when the prose of a published post differs
+    from its `_freeze/` entry, which means the edit is not on the site. Edits to
+    code chunks and front matter are not compared.
   - `Rscript R/prune_build_cache.R` removes orphaned `_freeze/` entries and stale `.quarto/` session temp dirs. Figures that no page shows (left behind when a chunk gets a label) double as visual references: move them with `--archive-to <folder>`, never delete them.
   - Migration status and open work: `_notes/migration-plan.md`.
 
