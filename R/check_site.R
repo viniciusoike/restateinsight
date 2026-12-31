@@ -10,6 +10,8 @@
 #     draft;
 #   - pages without a description, and posts whose cover does not reach their
 #     social media preview;
+#   - published posts whose prose differs from their _freeze/ entry, so the
+#     site shows the text from before the edit;
 #   - referenced assets above 5 MB (warning only).
 #
 #   HTML pages and the RSS feed (blog.xml) item bodies are both scanned.
@@ -32,6 +34,10 @@ SITE_HOSTS <- "^https?://(www\\.)?restateinsight\\.com"
 NESTED_BUILD_PATTERN <- "(^|/)_site[^/]*/"
 BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
 LARGE_ASSET_BYTES <- 5 * 1024^2
+# Inline R code, which knitr replaces with its value
+INLINE_CODE <- "`r [^`]+`"
+# Chunk option that prints Markdown into the freeze without an output div
+ASIS_OUTPUT <- "\\b(results|output)\\s*[:=]\\s*[\"']?asis"
 SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
 
 REF_XPATHS <- c(
@@ -396,6 +402,177 @@ has_unkeyed_tile_url <- function(txt) {
   any(!grepl("[?&;]key=[^&\"'\\\\[:space:]]", tiles))
 }
 
+# Stale freezes ---------------------------------------------------------------
+
+#' Prose of a Markdown document: everything outside the front matter, HTML
+#' comments, fenced blocks and the output of executed chunks (`::: {.cell...}` in a freeze).
+extract_prose <- function(text) {
+  lines <- strsplit(paste(text, collapse = "\n"), "\r?\n")[[1]]
+  ends <- which(trimws(lines) == "---")
+  if (length(ends) >= 2 && ends[[1]] == 1) {
+    lines <- lines[-seq_len(ends[[2]])]
+  }
+
+  keep <- logical(length(lines))
+  fence <- ""
+  cell_depth <- 0
+  in_comment <- FALSE
+  for (i in seq_along(lines)) {
+    if (!nzchar(fence)) {
+      text <- lines[[i]]
+      if (in_comment) {
+        in_comment <- !grepl("-->", text, fixed = TRUE)
+        text <- if (in_comment) "" else sub("^.*?-->", "", text, perl = TRUE)
+      }
+      text <- gsub("<!--.*?-->", "", text, perl = TRUE)
+      if (grepl("<!--", text, fixed = TRUE)) {
+        in_comment <- TRUE
+        text <- sub("<!--.*$", "", text, perl = TRUE)
+      }
+      lines[[i]] <- text
+    }
+    line <- trimws(lines[[i]])
+    marker <- regmatches(line, regexpr("^(`{3,}|~{3,})", line))
+    if (nzchar(fence)) {
+      if (startsWith(line, fence)) {
+        fence <- ""
+      }
+    } else if (length(marker) > 0) {
+      fence <- marker
+    } else if (cell_depth > 0) {
+      # Output divs nest inside the cell; a bare ::: closes the innermost one
+      if (grepl("^:::+$", line)) {
+        cell_depth <- cell_depth - 1
+      } else if (startsWith(line, ":::")) {
+        cell_depth <- cell_depth + 1
+      }
+    } else if (grepl("^:::+ *\\{\\.cell\\b", line)) {
+      cell_depth <- 1
+    } else {
+      keep[[i]] <- TRUE
+    }
+  }
+
+  return(lines[keep])
+}
+
+#' Letters, digits, and the marks that change a number: decimal separators,
+#' minus signs and percent signs. HTML tags, span attributes, other punctuation
+#' and spacing are formatting.
+normalize_prose <- function(lines) {
+  lines <- sub("^\\s*\\d+[.)]\\s+", "", lines, perl = TRUE)
+  lines <- gsub("</?[A-Za-z][^>]*>|(?<=\\])\\{[^}]*\\}", "", lines, perl = TRUE)
+  other <- "(?!(?<=\\d)[.,](?=\\d)|[-\u2212](?=\\d)|%)[^\\p{L}\\p{N}]"
+
+  return(gsub(other, "", lines, perl = TRUE))
+}
+
+#' Lines of `lines` whose text does not occur in `reference`. A line with
+#' inline R code is compared piece by piece, around the computed values.
+find_missing_lines <- function(lines, reference) {
+  reference <- paste(normalize_prose(reference), collapse = "")
+  is_missing <- vapply(
+    strsplit(lines, INLINE_CODE, perl = TRUE),
+    function(pieces) {
+      pieces <- normalize_prose(pieces)
+      pieces <- pieces[nzchar(pieces)]
+      found <- vapply(pieces, grepl, logical(1), x = reference, fixed = TRUE)
+      return(!all(found))
+    },
+    logical(1)
+  )
+
+  return(trimws(lines[is_missing]))
+}
+
+#' TRUE for lines that show a computed value: they match a source line with
+#' inline R code once the code is replaced by any text.
+is_inline_result <- function(lines, source_lines) {
+  templates <- grep(INLINE_CODE, source_lines, perl = TRUE, value = TRUE)
+  matched <- logical(length(lines))
+  for (template in templates) {
+    # The extra piece keeps the end of the line when it is not inline code
+    pieces <- strsplit(paste0(template, " "), INLINE_CODE, perl = TRUE)[[1]]
+    pattern <- paste0("\\Q", normalize_prose(pieces), "\\E", collapse = ".*")
+    pattern <- paste0("^", pattern, "$")
+    matched <- matched | grepl(pattern, normalize_prose(lines), perl = TRUE)
+  }
+
+  return(matched)
+}
+
+#' Edits that separate the source of a post from its frozen Markdown.
+find_edits <- function(source_text, frozen_text) {
+  source_prose <- extract_prose(source_text)
+  frozen_prose <- extract_prose(frozen_text)
+  is_asis <- any(grepl(ASIS_OUTPUT, source_text, perl = TRUE))
+  is_inline <- any(grepl(INLINE_CODE, source_prose, perl = TRUE))
+
+  added <- find_missing_lines(source_prose, frozen_prose)
+  # Text printed by an asis chunk looks like text deleted from the source
+  removed <- if (is_asis) {
+    character()
+  } else {
+    find_missing_lines(frozen_prose, source_prose)
+  }
+  removed <- removed[!is_inline_result(removed, source_prose)]
+  edits <- c(
+    sprintf("not published: %s", added),
+    sprintf("still published: %s", removed)
+  )
+
+  joined <- function(lines) paste(normalize_prose(lines), collapse = "")
+  is_comparable <- !is_asis && !is_inline && length(edits) == 0
+  if (is_comparable && joined(source_prose) != joined(frozen_prose)) {
+    edits <- "the text is in another order, or a repeated passage changed"
+  }
+
+  return(edits)
+}
+
+#' Published posts whose prose differs from their _freeze/ entry. Project
+#' renders replay the freeze, so such an edit is not on the site until the post
+#' is rendered again (or blessed, see R/bless_freeze.R).
+check_stale_freeze <- function(source_dir) {
+  sources <- as.character(path_rel(list_sources(source_dir), source_dir))
+  sources <- setdiff(sources, find_drafts(source_dir))
+  freezes <- path(
+    source_dir,
+    "_freeze",
+    path_ext_remove(sources),
+    "execute-results",
+    "html.json"
+  )
+
+  rows <- Map(
+    function(source, freeze) {
+      source_text <- readLines(
+        path(source_dir, source),
+        warn = FALSE,
+        encoding = "UTF-8"
+      )
+      # Quarto ignores the freeze of a source without chunks
+      if (!any(grepl("^\\s*```+\\s*\\{r[ ,}]", source_text))) {
+        return(NULL)
+      }
+      frozen <- jsonlite::fromJSON(freeze, simplifyVector = FALSE)
+      problem <- find_edits(source_text, frozen$result$markdown)
+      return(data.frame(
+        source = rep(source, length(problem)),
+        problem = problem
+      ))
+    },
+    sources[file_exists(freezes)],
+    freezes[file_exists(freezes)]
+  )
+  stale <- do.call(rbind, unname(rows))
+  if (is.null(stale)) {
+    stale <- data.frame(source = character(), problem = character())
+  }
+
+  return(stale)
+}
+
 # Report ----------------------------------------------------------------------
 
 report_rows <- function(df, header, fmt) {
@@ -406,7 +583,9 @@ report_rows <- function(df, header, fmt) {
   cli_alert_danger("{header}: {nrow(df)}")
   shown <- utils::head(df, 50)
   for (i in seq_len(nrow(shown))) {
-    cli_bullets(c(" " = fmt(shown[i, , drop = FALSE])))
+    # Passed as a value, so braces in the text are not read as code
+    line <- fmt(shown[i, , drop = FALSE])
+    cli_bullets(c(" " = "{line}"))
   }
   if (nrow(df) > 50) cli_bullets(c(" " = "... and {nrow(df) - 50} more"))
 }
@@ -425,6 +604,7 @@ check_site <- function(site = "_site", source_dir = ".") {
     drafts = check_draft_leaks(site, source_dir),
     carto = data.frame(page = check_unkeyed_carto(site)),
     meta = check_page_meta(site, source_dir),
+    stale = check_stale_freeze(source_dir),
     large = check_large_assets(refs)
   )
 
@@ -452,6 +632,13 @@ check_site <- function(site = "_site", source_dir = ".") {
       paste0(r$page, ": ", r$problem)
     }
   )
+  report_rows(
+    results$stale,
+    "Edits missing from _freeze/ (render the post again)",
+    function(r) {
+      paste0(r$source, ": ", strtrim(r$problem, 120))
+    }
+  )
   if (nrow(results$large) > 0) {
     cli_alert_warning("Referenced assets over 5 MB: {nrow(results$large)}")
     for (i in seq_len(nrow(results$large))) {
@@ -462,7 +649,7 @@ check_site <- function(site = "_site", source_dir = ".") {
   }
 
   n_errors <- sum(vapply(
-    results[c("broken", "build_paths", "nested", "drafts", "carto", "meta")],
+    results[setdiff(names(results), "large")],
     nrow,
     0L
   ))
