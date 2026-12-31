@@ -10,6 +10,8 @@
 #     draft;
 #   - pages without a description, and posts whose cover does not reach their
 #     social media preview;
+#   - published posts that lack text from their source, because the _freeze/
+#     entry is older than the edit;
 #   - referenced assets above 5 MB (warning only).
 #
 #   HTML pages and the RSS feed (blog.xml) item bodies are both scanned.
@@ -32,6 +34,8 @@ SITE_HOSTS <- "^https?://(www\\.)?restateinsight\\.com"
 NESTED_BUILD_PATTERN <- "(^|/)_site[^/]*/"
 BUILD_PATH_PATTERN <- "(^|/)_site(-draft)?/"
 LARGE_ASSET_BYTES <- 5 * 1024^2
+# Shorter fragments (table cells, one-word headings) match by accident
+MIN_TEXT_CHARS <- 20
 SKIP_SCHEMES <- "^(#|mailto:|tel:|javascript:|data:|about:|//)"
 
 REF_XPATHS <- c(
@@ -396,6 +400,137 @@ has_unkeyed_tile_url <- function(txt) {
   any(!grepl("[?&;]key=[^&\"'\\\\[:space:]]", tiles))
 }
 
+# Source text -----------------------------------------------------------------
+
+#' Markdown that Pandoc or knitr replaces, so the page shows other text: images,
+#' shortcodes, code spans, math, cross-references and table cell borders.
+REPLACED_MARKDOWN <- paste(
+  "!\\[[^]]*\\]\\([^)]*\\)",
+  "\\{\\{<.*?>\\}\\}",
+  "`[^`]+`",
+  "\\$[^$\\s](?:[^$]*[^$\\s])?\\$",
+  "@[A-Za-z][\\w:-]*",
+  "\\|",
+  sep = "|"
+)
+
+#' Lines of a source file outside its front matter and fenced blocks.
+read_prose <- function(file) {
+  lines <- readLines(file, warn = FALSE, encoding = "UTF-8")
+  ends <- which(lines == "---")
+  if (length(ends) >= 2 && ends[[1]] == 1) {
+    lines <- lines[-seq_len(ends[[2]])]
+  }
+
+  keep <- logical(length(lines))
+  fence <- ""
+  for (i in seq_along(lines)) {
+    marker <- trimws(regmatches(
+      lines[[i]],
+      regexpr("^\\s*(`{3,}|~{3,})", lines[[i]])
+    ))
+    if (length(marker) == 0) {
+      keep[[i]] <- !nzchar(fence)
+    } else if (!nzchar(fence)) {
+      fence <- marker
+    } else if (startsWith(marker, fence)) {
+      fence <- ""
+    }
+  }
+
+  return(lines[keep])
+}
+
+#' Remove the Markdown syntax that leaves no text on the page.
+strip_markdown <- function(lines) {
+  text <- paste(lines, collapse = "\n")
+  rules <- c(
+    "(?s)<!--.*?-->" = "\n",
+    "(?s)\\\\begin\\{([^}]+)\\}.*?\\\\end\\{\\1\\}" = "\n",
+    "(?s)\\$\\$.*?\\$\\$" = "\n",
+    # Footnote marks, then links, which can wrap over two lines
+    "\\[\\^[^]]+\\]:?" = "",
+    "(?<!!)\\[((?:[^][]|\\[[^][]*\\])*)\\]\\((?:[^()]|\\([^()]*\\))*\\)" = "\\1",
+    "<(https?://[^>]+)>" = "\\1",
+    "</?[A-Za-z][^>]*>" = "",
+    # Attributes such as {#sec-one .unnumbered}, but not a literal {shiny}
+    "\\{[.#][^}]*\\}|\\{[^}]*=[^}]*\\}" = "",
+    "&#?\\w+;" = "",
+    "(?m)^\\s*(?:\\d+[.)]|:::.*)" = ""
+  )
+  for (pattern in names(rules)) {
+    text <- gsub(pattern, rules[[pattern]], text, perl = TRUE)
+  }
+
+  return(strsplit(text, "\n", fixed = TRUE)[[1]])
+}
+
+#' Letters and digits only, so punctuation and spacing never count as edits.
+normalize_text <- function(text) {
+  return(tolower(gsub("[^\\p{L}\\p{N}]+", "", text, perl = TRUE)))
+}
+
+#' Visible text of a rendered page, without footnote numbers.
+read_page_text <- function(file) {
+  doc <- read_html(file)
+  if (!inherits(doc, "xml_node")) {
+    return("")
+  }
+  nodes <- xml_find_all(
+    doc,
+    paste0(
+      "//body//text()[not(ancestor::script or ancestor::style or ",
+      "ancestor::a[contains(@class, 'footnote-ref')])]"
+    )
+  )
+
+  return(normalize_text(paste(xml_text(nodes), collapse = "")))
+}
+
+#' Lines of `file` with a fragment that `page_text` does not contain.
+find_missing_lines <- function(file, page_text) {
+  lines <- strip_markdown(read_prose(file))
+  is_missing <- vapply(
+    strsplit(lines, REPLACED_MARKDOWN, perl = TRUE),
+    function(fragments) {
+      fragments <- normalize_text(fragments)
+      fragments <- fragments[nchar(fragments) >= MIN_TEXT_CHARS]
+      found <- vapply(fragments, grepl, logical(1), x = page_text, fixed = TRUE)
+      return(!all(found))
+    },
+    logical(1)
+  )
+
+  return(trimws(lines[is_missing]))
+}
+
+#' Text that a post's source has and its published page lacks. Project renders
+#' replay _freeze/, so an edit stays unpublished until the post is rendered
+#' again (or blessed, see R/bless_freeze.R).
+check_stale_text <- function(site, source_dir) {
+  sources <- list_sources(source_dir)
+  sources <- sources[
+    !path_rel(sources, source_dir) %in% find_drafts(source_dir)
+  ]
+  pages <- path_ext_set(path_rel(sources, source_dir), "html")
+  published <- file_exists(path(site, pages))
+
+  rows <- Map(
+    function(source, page) {
+      missing <- find_missing_lines(source, read_page_text(path(site, page)))
+      return(data.frame(page = rep(page, length(missing)), text = missing))
+    },
+    sources[published],
+    as.character(pages[published])
+  )
+  stale <- do.call(rbind, unname(rows))
+  if (is.null(stale)) {
+    stale <- data.frame(page = character(), text = character())
+  }
+
+  return(stale)
+}
+
 # Report ----------------------------------------------------------------------
 
 report_rows <- function(df, header, fmt) {
@@ -406,7 +541,9 @@ report_rows <- function(df, header, fmt) {
   cli_alert_danger("{header}: {nrow(df)}")
   shown <- utils::head(df, 50)
   for (i in seq_len(nrow(shown))) {
-    cli_bullets(c(" " = fmt(shown[i, , drop = FALSE])))
+    # Passed as a value, so braces in the text are not read as code
+    line <- fmt(shown[i, , drop = FALSE])
+    cli_bullets(c(" " = "{line}"))
   }
   if (nrow(df) > 50) cli_bullets(c(" " = "... and {nrow(df) - 50} more"))
 }
@@ -425,6 +562,7 @@ check_site <- function(site = "_site", source_dir = ".") {
     drafts = check_draft_leaks(site, source_dir),
     carto = data.frame(page = check_unkeyed_carto(site)),
     meta = check_page_meta(site, source_dir),
+    stale = check_stale_text(site, source_dir),
     large = check_large_assets(refs)
   )
 
@@ -452,6 +590,13 @@ check_site <- function(site = "_site", source_dir = ".") {
       paste0(r$page, ": ", r$problem)
     }
   )
+  report_rows(
+    results$stale,
+    "Source text missing from its page (render the post again)",
+    function(r) {
+      paste0(r$page, ": ", strtrim(r$text, 100))
+    }
+  )
   if (nrow(results$large) > 0) {
     cli_alert_warning("Referenced assets over 5 MB: {nrow(results$large)}")
     for (i in seq_len(nrow(results$large))) {
@@ -462,7 +607,7 @@ check_site <- function(site = "_site", source_dir = ".") {
   }
 
   n_errors <- sum(vapply(
-    results[c("broken", "build_paths", "nested", "drafts", "carto", "meta")],
+    results[setdiff(names(results), "large")],
     nrow,
     0L
   ))
